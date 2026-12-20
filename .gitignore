@@ -1,0 +1,18 @@
+# emu8086 build & debug artifacts
+*.exe
+*.com
+*.bin
+*.lst
+*.symbol
+*.debug
+*.obj
+*.map
+*.bak
+*.tmp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

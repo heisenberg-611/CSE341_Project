@@ -1,0 +1,1 @@
+# Format: USERNAME,WPM,ACCURACY

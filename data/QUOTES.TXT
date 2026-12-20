@@ -1,0 +1,5 @@
+The quick brown fox jumps over the lazy dog.
+Practice makes progress when you focus on accuracy first.
+Assembly language brings you closer to how the processor thinks.
+Consistency beats speed when learning any new skill.
+Clean code and clear logic make debugging much easier.
