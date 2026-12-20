@@ -43,16 +43,26 @@ CSE341_Project/
 
 > **Note on emu8086 includes:** Keep all `.inc` files in the same `src/` folder as `main.asm` so emu8086 resolves `INCLUDE` directives without path issues.
 
-## Git Workflow for the Team
+## Git Workflow & Team Rules
 
-1. Create a branch for your feature:
+Every team member **must** enable the shared Git hooks once after cloning so team rules and `DEVLOG.md` logging are enforced on every commit:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full sync workflow, module ownership, and emu8086 label-prefix conventions, and log every change in [DEVLOG.md](DEVLOG.md).
+
+Quick workflow:
+1. Sync with `main` and create a feature branch:
    ```bash
-   git checkout -b feat/word-generator
+   git checkout main && git pull origin main
+   git checkout -b m1/word-gen
    ```
-2. Work primarily inside your assigned `.inc` module(s) and add any shared variables to `src/shared_data.inc`.
-3. Commit and push your branch, then open a Pull Request to `main`:
+2. Work inside your assigned `.inc` module(s) and add an entry to `DEVLOG.md`.
+3. Commit, push, and open a Pull Request to `main`:
    ```bash
    git add .
    git commit -m "Implement random word generation"
-   git push -u origin feat/word-generator
+   git push -u origin m1/word-gen
    ```

@@ -1,0 +1,54 @@
+#!/bin/sh
+# ============================================================================
+# Pre-commit hook for SIGMA (CSE341)
+# Enable once per clone with: git config core.hooksPath .githooks
+# ============================================================================
+
+set -e
+
+BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || echo "")
+
+# 1. Prevent accidental direct commits to main (bypass with ALLOW_MAIN=1 if needed)
+if [ "$BRANCH" = "main" ] && [ "${ALLOW_MAIN:-0}" != "1" ]; then
+    echo "ERROR: Direct commits to 'main' are blocked by team rules."
+    echo "Create or switch to a feature branch first, e.g.:"
+    echo "  git checkout -b m1/word-gen"
+    echo "(For repository admin commits only, prefix with ALLOW_MAIN=1)"
+    exit 1
+fi
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACMRD)
+
+# 2. Block emu8086 build/debug artifacts
+ARTIFACTS=$(echo "$STAGED" | grep -E '\.(exe|com|bin|lst|symbol|debug|obj|map)$' || true)
+if [ -n "$ARTIFACTS" ]; then
+    echo "ERROR: emu8086 build artifacts must not be committed:"
+    echo "$ARTIFACTS"
+    exit 1
+fi
+
+# 3. Require DEVLOG.md update whenever src/ or data/ files change
+CODE_CHANGED=$(echo "$STAGED" | grep -E '^(src|data)/' || true)
+DEVLOG_CHANGED=$(echo "$STAGED" | grep -E '^DEVLOG\.md$' || true)
+
+if [ -n "$CODE_CHANGED" ] && [ -z "$DEVLOG_CHANGED" ]; then
+    echo "ERROR: Changes in src/ or data/ require a new entry in DEVLOG.md."
+    echo "Please add your update to DEVLOG.md, stage it (git add DEVLOG.md), and commit again."
+    exit 1
+fi
+
+# 4. Check for duplicate PROC names across src/*.asm and src/*.inc
+if [ -d "src" ]; then
+    DUP_PROCS=$(grep -hiE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]+PROC\b' src/*.asm src/*.inc 2>/dev/null \
+        | awk '{print toupper($1)}' \
+        | sort \
+        | uniq -d || true)
+    if [ -n "$DUP_PROCS" ]; then
+        echo "ERROR: Duplicate PROC names detected across src/:"
+        echo "$DUP_PROCS"
+        echo "Prefix module procedures with WG_, QT_, TP_, MT_, HS_, or LD_ to avoid emu8086 collisions."
+        exit 1
+    fi
+fi
+
+exit 0

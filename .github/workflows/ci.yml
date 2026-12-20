@@ -1,0 +1,48 @@
+name: Team Rules & Sync Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  enforce-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for forbidden emu8086 build artifacts
+        run: |
+          ARTIFACTS=$(git ls-files | grep -E '\.(exe|com|bin|lst|symbol|debug|obj|map)$' || true)
+          if [ -n "$ARTIFACTS" ]; then
+            echo "::error::Forbidden emu8086 build artifacts are tracked in git:"
+            echo "$ARTIFACTS"
+            exit 1
+          fi
+
+      - name: Check for duplicate PROC definitions across src/
+        run: |
+          DUP_PROCS=$(grep -hiE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]+PROC\b' src/*.asm src/*.inc 2>/dev/null \
+            | awk '{print toupper($1)}' \
+            | sort \
+            | uniq -d || true)
+          if [ -n "$DUP_PROCS" ]; then
+            echo "::error::Duplicate PROC names found across src/:"
+            echo "$DUP_PROCS"
+            exit 1
+          fi
+
+      - name: Enforce DEVLOG.md update on src/ or data/ changes
+        if: github.event_name == 'pull_request'
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          CODE_CHANGED=$(echo "$CHANGED" | grep -E '^(src|data)/' || true)
+          DEVLOG_CHANGED=$(echo "$CHANGED" | grep -E '^DEVLOG\.md$' || true)
+          if [ -n "$CODE_CHANGED" ] && [ -z "$DEVLOG_CHANGED" ]; then
+            echo "::error::This PR modifies src/ or data/ without updating DEVLOG.md."
+            exit 1
+          fi
