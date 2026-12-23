@@ -8,9 +8,9 @@ This project is divided among **3 team members**, with **2 features per member**
 
 | Member | Module Files | Features |
 | :--- | :--- | :--- |
-| **Member 1** *(Name / ID)* | `src/word_gen.inc`<br>`src/quotes.inc` | **1. Random Word Generation & Test Mode Selection** — Reads predefined words from `WORDS.TXT` and generates randomized tests by word count or time limit.<br>**2. Quote-Based Typing Challenge** — Reads predefined quotes from `QUOTES.TXT` and selects random quotes for sentence typing practice. |
-| **Member 2** *(Name / ID)* | `src/typing.inc`<br>`src/metrics.inc` | **3. Real-Time Typing & Error Detection** — Compares typed input against target text, detecting incorrect, missing, and extra characters with live feedback.<br>**4. Typing Performance Measurement & Analysis** — Computes WPM, accuracy %, correct/incorrect character counts, and completion time. |
-| **Member 3** *(Name / ID)* | `src/history.inc`<br>`src/leader.inc` | **5. Personal Best, Typing History & Progress Tracking** — Saves past attempts to `HISTORY.TXT`, tracks personal bests, and renders a text-based progress graph.<br>**6. Leaderboard & User Ranking System** — Ranks users in descending order by a combined speed-and-accuracy score stored in `LEADER.TXT`. |
+| **Member 1** *(Dhrubojyoti Saha / 24101279)* | `src/word_gen.inc`<br>`src/quotes.inc` | **1. Random Word Generation & Test Mode Selection** — Reads predefined words from `WORDS.TXT` and generates randomized tests by word count or time limit.<br>**2. Quote-Based Typing Challenge** — Reads predefined quotes from `QUOTES.TXT` and selects random quotes for sentence typing practice. |
+| **Member 2** *(Tasnim Ramjan / 24141016)* | `src/typing.inc`<br>`src/metrics.inc` | **3. Real-Time Typing & Error Detection** — Compares typed input against target text, detecting incorrect, missing, and extra characters with live feedback.<br>**4. Typing Performance Measurement & Analysis** — Computes WPM, accuracy %, correct/incorrect character counts, and completion time. |
+| **Member 3** *(Afri Anjum Tutul / 24101416)* | `src/history.inc`<br>`src/leader.inc` | **5. Personal Best, Typing History & Progress Tracking** — Saves past attempts to `HISTORY.TXT`, tracks personal bests, and renders a text-based progress graph.<br>**6. Leaderboard & User Ranking System** — Ranks users in descending order by a combined speed-and-accuracy score stored in `LEADER.TXT`. |
 
 ## Project Structure
 
@@ -44,6 +44,8 @@ CSE341_Project/
 > **Note on emu8086 includes:** Keep all `.inc` files in the same `src/` folder as `main.asm` so emu8086 resolves `INCLUDE` directives without path issues.
 
 ## Git Workflow & Team Rules
+
+> **New to Git/GitHub?** Just ask your AI coding agent in plain English (for example: *"I'm Member 1, start my branch"*, *"sync with main"*, or *"commit, push, and help me open a PR"*). [AGENTS.md](AGENTS.md) instructs the agent to follow [CONTRIBUTING.md](CONTRIBUTING.md) step by step for you.
 
 Every team member **must** enable the shared Git hooks once after cloning so team rules and `DEVLOG.md` logging are enforced on every commit:
 
