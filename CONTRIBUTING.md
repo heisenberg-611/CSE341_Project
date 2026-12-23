@@ -2,6 +2,11 @@
 
 To keep all 3 team members neatly in sync and avoid merge conflicts or emu8086 assembly collisions, every contributor must follow these rules on every change.
 
+> **New to Git or GitHub?** You don't need to memorize Git commands — ask your AI coding agent in plain English and it will follow this guide for you (enforced automatically via [AGENTS.md](AGENTS.md)). Example prompts:
+> - *"I'm Member 2. Set up the repo and start my branch for the typing engine."*
+> - *"Sync my branch with the latest main."*
+> - *"Update DEVLOG, commit my changes, push, and help me open a PR."*
+
 ## 1. One-Time Local Setup (Required for Every Member)
 
 After cloning the repository, enable the shared Git hooks so rules are checked automatically before every commit:
