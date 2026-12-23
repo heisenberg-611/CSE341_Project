@@ -43,3 +43,118 @@ STUB_TYPING   DB 0DH, 0AH, '[TODO] Feature 3: Real-Time Typing & Error Detection
 STUB_METRICS  DB 0DH, 0AH, '[TODO] Feature 4: Typing Performance Measurement & Analysis', 0DH, 0AH, '$'
 STUB_HISTORY  DB 0DH, 0AH, '[TODO] Feature 5: Personal Best, History & Progress Graph', 0DH, 0AH, '$'
 STUB_LEADER   DB 0DH, 0AH, '[TODO] Feature 6: Leaderboard & User Ranking System', 0DH, 0AH, '$'
+
+; --- Detailed Session Breakdown (Member 2 - Features 3 & 4) ---
+WRONG_CNT    DW 0            ; Incorrect (substituted) characters
+MISS_CNT     DW 0            ; Missing (untyped target) characters
+EXTRA_CNT    DW 0            ; Extra characters typed beyond TARGET_LEN
+ELAPSED_CS   DW 0            ; Sub-second remainder in centiseconds (0-99)
+RAW_WPM      DW 0            ; Gross Words Per Minute (all typed chars)
+
+; --- Feature 3 (typing.inc) Constants, State & Strings ---
+TP_MAX_LEN      EQU 255
+TP_LINE_WIDTH   EQU 76
+TP_MARGIN_COL   EQU 2
+TP_TARGET_ROW   EQU 4
+TP_INPUT_ROW    EQU 10
+TP_STATUS_ROW   EQU 16
+TP_FEEDBACK_ROW EQU 17
+
+TP_ATTR_HEADER  EQU 1FH      ; White on Blue
+TP_ATTR_DIM     EQU 08H      ; Dark Gray
+TP_ATTR_NORMAL  EQU 07H      ; Light Gray
+TP_ATTR_CYAN    EQU 0BH      ; Light Cyan
+TP_ATTR_GOOD    EQU 0AH      ; Light Green
+TP_ATTR_WARN    EQU 0EH      ; Yellow
+TP_ATTR_BAD     EQU 0CH      ; Light Red
+TP_ATTR_ERR_BG  EQU 4FH      ; White on Red (wrong char)
+TP_ATTR_EXT_BG  EQU 4EH      ; Yellow on Red (extra char)
+TP_ATTR_MISS_BG EQU 6FH      ; White on Brown (missing char)
+
+TP_STARTED      DB 0         ; 1 once first keystroke starts timer
+TP_START_HR     DB 0
+TP_START_MIN    DB 0
+TP_START_SEC    DB 0
+TP_START_CS     DB 0
+TP_LAST_SEC     DB 0FFH      ; Last displayed second (prevents redundant redraw)
+TP_ABORTED      DB 0         ; 1 if user pressed Esc to cancel
+TP_FB_LEN       DW 0         ; Length of text currently shown on feedback row
+TP_FB_STATE     DB 0         ; Cached feedback state (0=dynamic, 1=OK, 2=Extra, 3=BkSp, 4=Full, 5=End)
+TP_PEND_STAT    DB 0         ; Last changed stat for coalesced redraw (0=Typed, 1=OK, 2=Wrong, 3=Extra)
+TP_PEND_FB      DB 0         ; Pending feedback mode (1..5=static, 6=mismatch)
+TP_PEND_EXP     DB 0         ; Expected char for pending mismatch message
+TP_PEND_GOT     DB 0         ; Typed char for pending mismatch message
+TP_FB_BUF       DB 76 DUP(' ')
+TP_NUM_BUF      DB 3 DUP('0')
+MT_NUM_BUF      DB 5 DUP('0')
+
+TP_SAMPLE_TEXT  DB 'The quick brown fox jumps over the lazy dog.'
+TP_SAMPLE_LEN   EQU 44
+
+TP_MSG_HDR      DB 'SIGMA - REAL-TIME TYPING SESSION$'
+TP_MSG_HELP     DB 'Type the text below.  [BkSp] Correct   [Enter] Finish   [Esc] Cancel$'
+TP_MSG_TGT_LBL  DB 'Target Text:$'
+TP_MSG_IN_LBL   DB 'Your Input:$'
+TP_MSG_NO_TGT   DB 0DH, 0AH, 'No target text loaded yet (Features 1 & 2 pending).'
+                DB 0DH, 0AH, 'Press [S] for a sample typing test, or any other key for menu: $'
+TP_MSG_READY    DB 'Ready - timer starts on your first keystroke.$'
+TP_MSG_OK       DB 'OK!$'
+TP_MSG_EXP      DB 'Mistake! Expected ', 27H, '$'
+TP_MSG_GOT      DB 27H, ', got ', 27H, '$'
+TP_MSG_ENDQ     DB 27H, '$'
+TP_MSG_SPC_TOK  DB '<SPC>$'
+TP_MSG_EXTRA    DB 'Extra character! Press [Enter] to finish or [BkSp] to remove.$'
+TP_MSG_BKSP     DB 'Character removed.$'
+TP_MSG_END_HIT  DB 'Reached end of text! Press [Enter] to finish.$'
+TP_MSG_FULL     DB 'Buffer limit (255 chars) reached! Press [Enter] to finish.$'
+TP_MSG_DONE     DB 'Session complete! Press any key to view performance analysis...$'
+TP_MSG_CANCEL   DB 'Session cancelled. Press any key to continue...$'
+TP_MSG_S_TYPED  DB 'Typed:$'
+TP_MSG_S_OK     DB 'OK:$'
+TP_MSG_S_WRONG  DB 'Wrong:$'
+TP_MSG_S_EXTRA  DB 'Extra:$'
+TP_MSG_S_MISS   DB 'Miss:$'
+TP_MSG_S_TIME   DB 'Time:$'
+
+; --- Feature 4 (metrics.inc) Constants, State & Strings ---
+MT_ATTR_HEADER  EQU 1FH      ; White on Blue
+MT_ATTR_BORDER  EQU 03H      ; Cyan
+MT_ATTR_LABEL   EQU 07H      ; Light Gray
+MT_ATTR_VALUE   EQU 0FH      ; Bright White
+MT_ATTR_GOOD    EQU 0AH      ; Light Green
+MT_ATTR_WARN    EQU 0EH      ; Yellow
+MT_ATTR_BAD     EQU 0CH      ; Light Red
+MT_ATTR_CYAN    EQU 0BH      ; Light Cyan
+MT_ATTR_DIM     EQU 08H      ; Dark Gray
+
+MT_MSG_HDR      DB 'SIGMA - PERFORMANCE ANALYSIS REPORT$'
+MT_MSG_NO_DATA  DB 0DH, 0AH, 'No typing session data to analyze yet.', 0DH, 0AH, '$'
+MT_MSG_RULE     DB '============================================================================$'
+MT_MSG_THIN     DB '----------------------------------------------------------------------------$'
+MT_MSG_SEC_CHAR DB 'CHARACTER BREAKDOWN$'
+MT_MSG_SEC_PERF DB 'SPEED & ACCURACY$'
+MT_MSG_TARGET   DB 'Target Length       : $'
+MT_MSG_TYPED    DB 'Typed Length        : $'
+MT_MSG_CORRECT  DB 'Correct Characters  : $'
+MT_MSG_WRONG    DB 'Incorrect (Wrong)   : $'
+MT_MSG_MISSING  DB 'Missing (Untyped)   : $'
+MT_MSG_EXTRA    DB 'Extra Characters    : $'
+MT_MSG_TOTALERR DB 'Total Errors        : $'
+MT_MSG_TIME     DB 'Completion Time     : $'
+MT_MSG_RAW_WPM  DB 'Raw WPM (all chars) : $'
+MT_MSG_NET_WPM  DB 'Net WPM (accurate)  : $'
+MT_MSG_ACC      DB 'Typing Accuracy     : $'
+MT_MSG_RATING   DB 'Performance Rating  : $'
+MT_MSG_UNIT_WPM DB ' WPM$'
+MT_MSG_UNIT_PCT DB '%$'
+MT_MSG_UNIT_SEC DB ' s$'
+MT_MSG_UNIT_MIN DB 'm $'
+MT_MSG_TIP_ACC  DB 'Tip: Focus on accuracy first to build lasting speed!$'
+MT_MSG_TIP_FAST DB 'Great job! Keep practicing to maintain consistency.$'
+MT_MSG_PRESS    DB 'Press any key to continue...$'
+MT_MSG_R_PRO    DB 'Pro Typist$'
+MT_MSG_R_FAST   DB 'Fast$'
+MT_MSG_R_INT    DB 'Intermediate$'
+MT_MSG_R_BEG    DB 'Beginner$'
+MT_MSG_R_PRAC   DB 'Keep Practicing$'
+MT_MSG_ABORTED  DB 'Note: Session was cancelled early (Esc).$'
