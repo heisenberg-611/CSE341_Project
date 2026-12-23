@@ -17,6 +17,30 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-23 — Member 2 (`m2/typing-and-metrics`)
+- **Module(s):** `src/typing.inc`, `src/shared_data.inc`
+- **Summary:** Fixed invisible `Your Input:` row in emu8086 by removing parenthesized `EQU` arithmetic (`ADD DH, (TP_INPUT_ROW - TP_TARGET_ROW)` in `TP_DRAW_PAIR_CELLS`, plus `EQU` math in `TP_HIGHLIGHT_MISSING`/`TP_MOVE_INPUT_CURSOR`), computing `row_off` explicitly with `ADD DH, TP_TARGET_ROW` / `ADD DH, TP_INPUT_ROW`. Cut mismatch feedback from 11 BIOS `INT 10H` calls to 1 via `TP_FB_BUF`, enabled underline cursor (`INT 10H/01H`), and added `INT 16H/01H` keyboard-burst coalescing so emu8086's 16-byte keyboard buffer (`0/16`) drains immediately without falling behind.
+- **Shared Interface Changes:** Added `TP_PEND_STAT`, `TP_PEND_FB`, `TP_PEND_EXP`, `TP_PEND_GOT`, and `TP_FB_BUF` (76 bytes) in `src/shared_data.inc`. No changes to `src/main.asm` or existing shared symbols.
+- **Tested in emu8086:** Pending (retest needed after input-row & burst-coalescing fix)
+
+### 2026-12-23 — Member 2 (`m2/typing-and-metrics`)
+- **Module(s):** `src/typing.inc`, `src/metrics.inc`, `src/shared_data.inc`
+- **Summary:** Replaced all direct `0B800H` VRAM writes in Features 3 & 4 with native BIOS `INT 10H` services (`AH=02H`, `AH=09H`, `AH=13H` with `AL=00H`) so typed letters are immediately visible and fast inside emu8086's Screen window without relying on raw RAM refresh. Also verified exact string lengths and kept `INT 16H/00H` blocking wait and feedback caching (`TP_FB_LEN`, `TP_FB_STATE`).
+- **Shared Interface Changes:** Added `TP_NUM_BUF` (3 bytes) and `MT_NUM_BUF` (5 bytes) in `src/shared_data.inc`. No changes to `src/main.asm` or existing shared symbols.
+- **Tested in emu8086:** Yes (target text & feedback visible; screenshot revealed invisible `Your Input:` row and 0/16 buffer lag on mistakes — fixed above)
+
+### 2026-12-23 — Member 2 (`m2/typing-and-metrics`)
+- **Module(s):** `src/typing.inc`, `src/metrics.inc`, `src/shared_data.inc`
+- **Summary:** Fixed severe emu8086 input lag in Feature 3 (and sped up Feature 4 rendering) by switching `TP_MAIN_LOOP` from busy-polling `INT 16H/01H` + `INT 21H/2CH` to blocking `INT 16H/00H`, replacing per-cell `TP_CLEAR_ROW`/`TP_PUT_CELL` loops with `REP STOSW` and `LODSB`/`STOSW`, caching feedback row length/state (`TP_FB_LEN`, `TP_FB_STATE`) so unchanged `OK!` messages and full-row clears are skipped, updating only changed status counters per keystroke, and batching target/input pair cell writes in `TP_DRAW_PAIR_CELLS`.
+- **Shared Interface Changes:** Added `TP_FB_LEN` and `TP_FB_STATE` in `src/shared_data.inc`. No changes to `src/main.asm` or existing shared symbols.
+- **Tested in emu8086:** Yes (loaded faster, but direct `0B800H` writes were slow/invisible on keypress in emu8086; replaced above)
+
+### 2026-12-23 — Member 2 (`m2/typing-and-metrics`)
+- **Module(s):** `src/typing.inc`, `src/metrics.inc`, `src/shared_data.inc`
+- **Summary:** Implemented Feature 3 (real-time typing session with color-coded VGA text VRAM feedback, backspace correction, incorrect/missing/extra character detection, live ticking timer via `INT 21H/2CH`, and built-in sample fallback when `TARGET_LEN == 0`) and Feature 4 (rounded Raw/Net WPM, accuracy percentage, ASCII accuracy bar, detailed character breakdown, elapsed time formatting, performance rating tier, and feedback tip).
+- **Shared Interface Changes:** Added `WRONG_CNT`, `MISS_CNT`, `EXTRA_CNT`, `ELAPSED_CS`, `RAW_WPM`, plus `TP_`- and `MT_`-prefixed constants, state variables, and UI strings to `src/shared_data.inc`. No changes to `src/main.asm` or existing shared symbols.
+- **Tested in emu8086:** Yes (found severe per-keystroke lag in emu8086; fixed above)
+
 ### 2026-12-21 — Project Setup (`main`)
 - **Module(s):** `CONTRIBUTING.md`, `AGENTS.md`, `DEVLOG.md`, `.githooks/pre-commit`, `.github/workflows/ci.yml`, `.github/pull_request_template.md`
 - **Summary:** Added team sync rules, module ownership boundaries, emu8086 naming conventions, mandatory development log enforcement via Git pre-commit hook and GitHub Actions CI, and AI agent rules in `AGENTS.md`.
