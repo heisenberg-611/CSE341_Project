@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-27 — Member 2 (`m2/faculty-typing-updates`)
+- **Module(s):** `src/typing.inc`, `src/shared_data.inc`
+- **Summary:** Updated Feature 3 per faculty feedback and emu8086 testing: (1) set `TP_REFRESH_STEP EQU 1` so typed letters appear immediately in real time (keeping the configurable constant so it can be raised to 5/6 later if needed) and eliminated invisible buffered chars that made the first `[BkSp]` press appear to do nothing; `[BkSp]` flushes immediately and erases right-to-left (`TP_DISP_LEN-1` down to `TYPED_LEN`) so the very first press removes the last visible letter; (2) removed all coloring from `TARGET_TEXT` (plain light gray only) and applied green/red coloring solely to `Your Input:` via `TP_GET_CHAR_ATTR` (with red background for wrong spaces and extra chars so they remain visible); (3) removed real-time status counters, ticking clock, and live feedback messages during typing so statistics are calculated once at session end and shown in `src/metrics.inc` (`ANALYZE_PERFORMANCE`). Added explanatory comments throughout.
+- **Shared Interface Changes:** Added `TP_REFRESH_STEP`, `TP_REFRESH_CNT`, `TP_DISP_LEN`, `TP_DIRTY_FROM`, `TP_MSG_HDR_SIM`, `TP_MSG_HELP_SIM`, and `TP_MSG_INFO_SIM` in `src/shared_data.inc`. No changes to `src/main.asm` or existing shared symbols.
+- **Tested in emu8086:** Pending
+
 ### 2026-12-23 — Member 2 (`m2/typing-and-metrics`)
 - **Module(s):** `src/typing.inc`, `src/shared_data.inc`
 - **Summary:** Fixed invisible `Your Input:` row in emu8086 by removing parenthesized `EQU` arithmetic (`ADD DH, (TP_INPUT_ROW - TP_TARGET_ROW)` in `TP_DRAW_PAIR_CELLS`, plus `EQU` math in `TP_HIGHLIGHT_MISSING`/`TP_MOVE_INPUT_CURSOR`), computing `row_off` explicitly with `ADD DH, TP_TARGET_ROW` / `ADD DH, TP_INPUT_ROW`. Cut mismatch feedback from 11 BIOS `INT 10H` calls to 1 via `TP_FB_BUF`, enabled underline cursor (`INT 10H/01H`), and added `INT 16H/01H` keyboard-burst coalescing so emu8086's 16-byte keyboard buffer (`0/16`) drains immediately without falling behind.
