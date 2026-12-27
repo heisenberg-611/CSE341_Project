@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-27 — Member 2 (`main`, uncommitted — move to a feature branch before committing)
+- **Module(s):** `src/typing.inc`, `src/metrics.inc`, `src/shared_data.inc`
+- **Summary:** Fixed three post-session stats issues: (1) added cumulative mistake tracking (`MISTAKE_CNT`, `FIXED_CNT`) recorded on every wrong/extra keystroke so mistakes fixed with `[BkSp]` remain visible under `Corrected (Fixed)`, count toward `Total Errors`, and lower `Typing Accuracy`; (2) changed the completion message so `Good job!!!` (bright green) appears **only** when accuracy is `100%` with zero errors (including zero fixed mistakes) and exact target length; (3) stopped the timer at the very start of `TP_HANDLE_ENTER` (before flush/recount), guarded backward clock jitter in `TP_CALC_ELAPSED` to clamp to `0` instead of `65535s`, and simplified `MT_CALC_WPM` to pure 8086 `(chars * 12) / ELAPSED_SEC` (rounded, with `< 1s` zero-divide guard and `999` clamp).
+- **Shared Interface Changes:** Added `MISTAKE_CNT`, `FIXED_CNT`, `MT_MSG_FIXED`, `MT_MSG_PERFECT`, and `MT_MSG_NICE` in `src/shared_data.inc`. No changes to `src/main.asm` or existing shared symbols.
+- **Tested in emu8086:** Pending
+
 ### 2026-12-27 — Member 2 (`m2/faculty-typing-updates`)
 - **Module(s):** `src/typing.inc`, `src/shared_data.inc`
 - **Summary:** Updated Feature 3 per faculty feedback and emu8086 testing: (1) set `TP_REFRESH_STEP EQU 1` so typed letters appear immediately in real time (keeping the configurable constant so it can be raised to 5/6 later if needed) and eliminated invisible buffered chars that made the first `[BkSp]` press appear to do nothing; `[BkSp]` flushes immediately and erases right-to-left (`TP_DISP_LEN-1` down to `TYPED_LEN`) so the very first press removes the last visible letter; (2) removed all coloring from `TARGET_TEXT` (plain light gray only) and applied green/red coloring solely to `Your Input:` via `TP_GET_CHAR_ATTR` (with red background for wrong spaces and extra chars so they remain visible); (3) removed real-time status counters, ticking clock, and live feedback messages during typing so statistics are calculated once at session end and shown in `src/metrics.inc` (`ANALYZE_PERFORMANCE`). Added explanatory comments throughout.

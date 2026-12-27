@@ -56,6 +56,8 @@ RUN_TYPING_SESSION PROC
     MOV WORD PTR ERROR_CNT, 0
     MOV WORD PTR ELAPSED_SEC, 0
     MOV WORD PTR ELAPSED_CS, 0
+    MOV WORD PTR MISTAKE_CNT, 0
+    MOV WORD PTR FIXED_CNT, 0
     MOV BYTE PTR TP_STARTED, 0
     MOV BYTE PTR TP_ABORTED, 0
     MOV BYTE PTR TP_REFRESH_CNT, 0
@@ -175,6 +177,19 @@ TP_TIMER_ON:
     ; Save the typed character in memory
     MOV TYPED_TEXT[SI], AL
 
+    ; Count every wrong or extra keystroke immediately so mistakes remain
+    ; visible in post-session stats even if fixed later with [BkSp].
+    CMP SI, TARGET_LEN          ; Beyond end of target text?
+    JAE TP_REC_MISTAKE          ; Yes -> extra character mistake
+    CMP AL, TARGET_TEXT[SI]     ; Matches expected target character?
+    JE TP_MISTAKE_OK            ; Exact match -> not a mistake
+
+TP_REC_MISTAKE:
+    CMP WORD PTR MISTAKE_CNT, 0FFFFH
+    JAE TP_MISTAKE_OK           ; Saturate instead of wrapping to 0
+    INC WORD PTR MISTAKE_CNT
+TP_MISTAKE_OK:
+
     ; Mark the earliest index changed since the previous screen refresh
     CMP SI, TP_DIRTY_FROM
     JAE TP_ADD_DIRTY_OK
@@ -223,17 +238,18 @@ TP_BKSP_DIRTY_OK:
 
 ; --- Enter Handler (Complete Session & Compute Stats Once) ---
 TP_HANDLE_ENTER:
-    ; Always flush any remaining buffered characters (< TP_REFRESH_STEP)
-    ; so the user sees their complete colored input before leaving this screen.
-    CALL TP_FLUSH_INPUT
-
-    ; Calculate elapsed time once (only if the user typed at least 1 char)
+    ; Stop the timer FIRST before flushing/recounting so post-Enter work
+    ; never adds extra time to ELAPSED_SEC / ELAPSED_CS.
     CMP BYTE PTR TP_STARTED, 1
     JNE TP_ENTER_NO_TIME
     CALL TP_CALC_ELAPSED
 TP_ENTER_NO_TIME:
 
-    ; Single authoritative pass to compute CORRECT/WRONG/MISS/EXTRA/ERROR counts
+    ; Always flush any remaining buffered characters (< TP_REFRESH_STEP)
+    ; so the user sees their complete colored input before leaving this screen.
+    CALL TP_FLUSH_INPUT
+
+    ; Single authoritative pass to compute CORRECT/WRONG/FIXED/MISS/EXTRA/ERROR
     CALL TP_RECOUNT_ALL
 
     ; Clear row 18 (removes any buffer-full warning) and display done prompt
@@ -265,6 +281,8 @@ TP_HANDLE_ESC:
     MOV WORD PTR CORRECT_CNT, 0
     MOV WORD PTR WRONG_CNT, 0
     MOV WORD PTR EXTRA_CNT, 0
+    MOV WORD PTR MISTAKE_CNT, 0
+    MOV WORD PTR FIXED_CNT, 0
     MOV AX, TARGET_LEN
     MOV MISS_CNT, AX
     MOV ERROR_CNT, AX
@@ -624,12 +642,13 @@ TP_CE_MIN_OK:
     ADD AX, 24
 TP_CE_HR_OK:
 
-    ; Clamp if >= 18 hours to avoid 16-bit overflow (17*3600+59*60+59 = 64799)
+    ; Guard against backward clock jitter (end slightly before start -> wrap to 23h)
+    ; so we never show a bogus 18h/65535s completion time.
     CMP AX, 18
     JB TP_CE_COMBINE
     POP AX                      ; Balance stack
-    MOV WORD PTR ELAPSED_SEC, 0FFFFH
-    MOV WORD PTR ELAPSED_CS, 99
+    MOV WORD PTR ELAPSED_SEC, 0
+    MOV WORD PTR ELAPSED_CS, 0
     JMP TP_CE_DONE
 
 TP_CE_COMBINE:
@@ -718,9 +737,30 @@ TP_RC_HAS_EXTRA:
     MOV WORD PTR MISS_CNT, 0
 
 TP_RC_SUM:
+    ; Compute mistakes that were typed during the session and later fixed via [BkSp]:
+    ;   FIXED_CNT = max(0, MISTAKE_CNT - (WRONG_CNT + EXTRA_CNT))
+    MOV AX, WRONG_CNT
+    ADD AX, EXTRA_CNT
+    JC TP_RC_FIX_ZERO
+    MOV BX, MISTAKE_CNT
+    CMP BX, AX
+    JBE TP_RC_FIX_ZERO
+    SUB BX, AX
+    MOV FIXED_CNT, BX
+    JMP TP_RC_ERR_SUM
+
+TP_RC_FIX_ZERO:
+    MOV WORD PTR FIXED_CNT, 0
+
+TP_RC_ERR_SUM:
+    ; Total errors = unfixed wrong + missing + extra + corrected (fixed) mistakes
     MOV AX, WRONG_CNT
     ADD AX, MISS_CNT
     ADD AX, EXTRA_CNT
+    ADD AX, FIXED_CNT
+    JNC TP_RC_ERR_OK
+    MOV AX, 0FFFFH
+TP_RC_ERR_OK:
     MOV ERROR_CNT, AX
 
     POP SI
