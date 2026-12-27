@@ -243,3 +243,57 @@ HS_MSG_OPEN_P   DB ' ($'
 HS_MSG_CLOSE_P  DB '%)$'
 HS_MSG_PCT      DB '%$'
 HS_MSG_BAR_SEP  DB ' | $'
+
+; --- Feature 6 (leader.inc) Constants, State & Strings ---
+LD_BUF_SIZE     EQU 512      ; Chunk size for streaming reads from LEADER.TXT
+LD_MAX_USERS    EQU 20       ; Max user records buffered and sorted
+LD_MAX_SHOW     EQU 10       ; Top N ranked users displayed on screen
+LD_NAME_WIDTH   EQU 16       ; Max displayed characters per username
+LD_BAR_WIDTH    EQU 12       ; Width of mini score bar per row
+
+LD_ATTR_HEADER  EQU 1FH      ; White on Blue
+LD_ATTR_BORDER  EQU 03H      ; Cyan
+LD_ATTR_CYAN    EQU 0BH      ; Light Cyan
+LD_ATTR_LABEL   EQU 07H      ; Light Gray
+LD_ATTR_VALUE   EQU 0FH      ; Bright White
+LD_ATTR_GOOD    EQU 0AH      ; Light Green
+LD_ATTR_GOLD    EQU 0EH      ; Yellow (Rank #1)
+LD_ATTR_BAD     EQU 0CH      ; Light Red
+LD_ATTR_DIM     EQU 08H      ; Dark Gray
+
+LD_FILE_HDL     DW 0         ; Active DOS file handle (0 = closed)
+LD_READ_BUF     DB 512 DUP(0)
+
+LD_STATE        DB 0         ; Parser: 0=SOL, 1=skip, 2=name, 3=WPM, 4=ACC
+LD_HAVE_WPM     DB 0         ; 1 once >= 1 WPM digit seen on current line
+LD_HAVE_ACC     DB 0         ; 1 once >= 1 ACC digit seen on current line
+LD_CUR_NAME     DB 16 DUP(0) ; Username being parsed for current line
+LD_CUR_NLEN     DB 0         ; Stored length of LD_CUR_NAME (0..16)
+LD_CUR_WPM      DW 0
+LD_CUR_ACC      DW 0
+
+LD_TOTAL_CNT    DW 0         ; Total valid records seen in LEADER.TXT
+LD_CNT          DW 0         ; Stored records in arrays (0..20)
+LD_TOP_SCORE    DW 0         ; Highest combined score (for bar scaling)
+LD_SCORE_SCALE  DW 1         ; Safe bar-scaling denominator (min 1)
+
+LD_NAMES        DB 320 DUP(0); 20 slots x 16 bytes each (no STRUCT in emu8086)
+LD_NAME_LEN     DB 20 DUP(0) ; Length of each stored username (1..16)
+LD_WPM_ARR      DW 20 DUP(0) ; User WPM values (0..999)
+LD_ACC_ARR      DW 20 DUP(0) ; User accuracy values (0..100)
+LD_SCORE_ARR    DW 20 DUP(0) ; Combined score = round(WPM * ACC / 100)
+LD_ORDER        DB 20 DUP(0) ; Sorted slot indices (descending rank order)
+
+LD_MSG_HDR      DB 'SIGMA - LEADERBOARD & USER RANKINGS$'
+LD_MSG_RULE     DB '============================================================================$'
+LD_MSG_THIN     DB '----------------------------------------------------------------------------$'
+LD_MSG_FORMULA  DB 'Score = round(WPM x ACC / 100)   |   Total Players: $'
+LD_MSG_TOP_NOTE DB ' (top 20 sorted)$'
+LD_MSG_COL_HDR  DB 'RANK  USERNAME            WPM     ACCURACY   SCORE     CHART$'
+LD_MSG_NO_DATA  DB 'No leaderboard entries found yet.$'
+LD_MSG_NO_HINT  DB 'Add lines formatted as USERNAME,WPM,ACCURACY to C:\LEADER.TXT.$'
+LD_MSG_IO_ERR   DB 'Error: Could not read C:\LEADER.TXT.$'
+LD_MSG_WPM_U    DB ' WPM$'
+LD_MSG_PCT      DB '%$'
+LD_MSG_PTS_U    DB ' pts$'
+LD_MSG_PRESS    DB 'Press any key to return to menu...$'

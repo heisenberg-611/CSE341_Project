@@ -18,6 +18,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 ## Entries
 
 ### 2026-12-27 — Member 3 (`main`, uncommitted — requested explicitly)
+- **Module(s):** `src/leader.inc`, `src/shared_data.inc`
+- **Summary:** Implemented Feature 6 (`SHOW_LEADERBOARD`). Streams `C:\LEADER.TXT` in 512-byte chunks via a byte-by-byte parser (`LD_FEED_BYTE`: handles `#` comments, blank lines, trimmed usernames truncated to 16 chars, optional spaces, malformed lines, chunk splits, and EOF without trailing newline), computes combined score `round(WPM * ACC / 100)` using 32-bit `DX:AX` (`LD_CALC_SCORE`), keeps the top 20 records even if the file has more (`LD_FIND_MIN_SLOT`), sorts descending via Bubble Sort over 1-byte index array `LD_ORDER` (tie-break: WPM, then ACC), and renders an 80x25 Top-10 leaderboard with Gold/White/Cyan top-3 highlights, color-coded accuracy, and mini 12-char score bars.
+- **Shared Interface Changes:** Added `LD_`-prefixed constants, state variables, buffers, parallel user arrays (`LD_NAMES`, `LD_NAME_LEN`, `LD_WPM_ARR`, `LD_ACC_ARR`, `LD_SCORE_ARR`, `LD_ORDER`), and UI strings in `src/shared_data.inc`. No changes to `src/main.asm` or existing shared procedures.
+- **Tested in emu8086:** Pending
+
+### 2026-12-27 — Member 3 (`main`, uncommitted — requested explicitly)
 - **Module(s):** `src/history.inc`, `src/shared_data.inc`
 - **Summary:** Implemented Feature 5 (`SAVE_HISTORY` and `SHOW_HISTORY_AND_GRAPH`). `SAVE_HISTORY` safely appends `LAST_WPM,LAST_ACC\r\n` to `HISTORY.TXT` (open `3Dh` first, create `3Ch` only if `AX=02h`, positive `AL=0` seek to check trailing newline, skips cancelled/empty sessions). `SHOW_HISTORY_AND_GRAPH` streams `HISTORY.TXT` in 512-byte chunks via a byte-by-byte parser (handles `#` comments, blank lines, lines split across chunks, missing trailing newline, clamps WPM `0..999` & ACC `0..100`), computes 32-bit-safe averages and all-time personal best (tie-break by accuracy), and renders an 80x25 summary + 40-column scaled ASCII progress bar graph of the last 10 attempts using native BIOS `INT 10h`.
 - **Shared Interface Changes:** Prefixed `FILE_WORDS`, `FILE_QUOTES`, `FILE_HISTORY`, and `FILE_LEADER` with `C:\` so emu8086 maps them to `emu8086\vdrive\C\` (matching `README.md`); added `HS_`-prefixed constants, state variables, buffers, recent-10 arrays, and UI strings in `src/shared_data.inc`. No changes to `src/main.asm` or existing shared procedures.
