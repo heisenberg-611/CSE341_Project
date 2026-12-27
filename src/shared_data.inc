@@ -45,11 +45,13 @@ STUB_HISTORY  DB 0DH, 0AH, '[TODO] Feature 5: Personal Best, History & Progress 
 STUB_LEADER   DB 0DH, 0AH, '[TODO] Feature 6: Leaderboard & User Ranking System', 0DH, 0AH, '$'
 
 ; --- Detailed Session Breakdown (Member 2 - Features 3 & 4) ---
-WRONG_CNT    DW 0            ; Incorrect (substituted) characters
+WRONG_CNT    DW 0            ; Incorrect (substituted) characters in final text
 MISS_CNT     DW 0            ; Missing (untyped target) characters
 EXTRA_CNT    DW 0            ; Extra characters typed beyond TARGET_LEN
 ELAPSED_CS   DW 0            ; Sub-second remainder in centiseconds (0-99)
 RAW_WPM      DW 0            ; Gross Words Per Minute (all typed chars)
+MISTAKE_CNT  DW 0            ; Total wrong/extra keystrokes ever typed (incl. fixed)
+FIXED_CNT    DW 0            ; Wrong/extra keystrokes fixed with Backspace
 
 ; --- Feature 3 (typing.inc) Constants, State & Strings ---
 TP_MAX_LEN      EQU 255
@@ -167,3 +169,6 @@ MT_MSG_R_INT    DB 'Intermediate$'
 MT_MSG_R_BEG    DB 'Beginner$'
 MT_MSG_R_PRAC   DB 'Keep Practicing$'
 MT_MSG_ABORTED  DB 'Note: Session was cancelled early (Esc).$'
+MT_MSG_FIXED    DB 'Corrected (Fixed)   : $'
+MT_MSG_PERFECT  DB 'Good job!!!$'
+MT_MSG_NICE     DB 'Nice effort! Avoid mistakes to reach 100% accuracy.$'

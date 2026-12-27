@@ -45,10 +45,14 @@ ANALYZE_PERFORMANCE PROC
     JMP MT_EXIT
 
 MT_HAS_DATA:
-    ; Ensure ERROR_CNT is consistent even if called standalone in testing
+    ; Ensure ERROR_CNT includes both unfixed and corrected (fixed) mistakes
     MOV AX, WRONG_CNT
     ADD AX, MISS_CNT
     ADD AX, EXTRA_CNT
+    ADD AX, FIXED_CNT
+    JNC MT_ERR_OK
+    MOV AX, 0FFFFH
+MT_ERR_OK:
     MOV ERROR_CNT, AX
 
     ; --- Compute Raw WPM (based on TYPED_LEN) ---
@@ -61,11 +65,16 @@ MT_HAS_DATA:
     CALL MT_CALC_WPM
     MOV LAST_WPM, AX
 
-    ; --- Compute Accuracy % = round(CORRECT_CNT * 100 / max(TARGET_LEN, TYPED_LEN)) ---
+    ; --- Compute Accuracy % = round(CORRECT_CNT * 100 / (max(TARGET, TYPED) + FIXED_CNT)) ---
+    ; Including FIXED_CNT ensures mistakes fixed with Backspace still lower accuracy.
     MOV BX, TARGET_LEN
     CMP BX, TYPED_LEN
-    JAE MT_DEN_OK
+    JAE MT_DEN_BASE
     MOV BX, TYPED_LEN
+MT_DEN_BASE:
+    ADD BX, FIXED_CNT
+    JNC MT_DEN_OK
+    MOV BX, 0FFFFH
 MT_DEN_OK:
     MOV AX, CORRECT_CNT
     CALL MT_CALC_PERCENT
@@ -104,36 +113,21 @@ MT_CALC_WPM PROC
     JMP MT_WPM_ZERO
 MT_WPM_NONZERO:
 
-    ; For durations <= 600s, use tenth-second resolution: (chars * 120) / tenths
-    CMP WORD PTR ELAPSED_SEC, 600
-    JA MT_WPM_LONG
-
-    ; tenths = ELAPSED_SEC * 10 + (ELAPSED_CS / 10)
-    PUSH AX                     ; Save chars
-    MOV AX, ELAPSED_SEC
-    MOV CX, 10
-    MUL CX                      ; AX = ELAPSED_SEC * 10 (<= 6000)
-    MOV BX, AX
-
-    MOV AX, ELAPSED_CS
-    XOR DX, DX
-    DIV CX                      ; AX = ELAPSED_CS / 10 (0..9)
-    ADD BX, AX                  ; BX = total_tenths
-    POP AX                      ; Restore chars
-
-    TEST BX, BX
-    JZ MT_WPM_ZERO
-
-    MOV CX, 120                 ; (60 s/min * 10 tenths/s) / 5 chars/word = 120
-    MUL CX                      ; DX:AX = chars * 120
-    JMP MT_WPM_ROUND_DIV
-
-MT_WPM_LONG:
+    ; Standard typing-test WPM formula (pure 8086, zero tenths complexity):
+    ;   words   = chars / 5
+    ;   minutes = ELAPSED_SEC / 60
+    ;   WPM     = (chars * 12) / ELAPSED_SEC   (since 60 / 5 = 12)
     MOV BX, ELAPSED_SEC
     TEST BX, BX
-    JZ MT_WPM_ZERO
+    JNZ MT_WPM_HAVE_SEC
 
-    MOV CX, 12                  ; 60 / 5 = 12
+    ; Finished in under 1 second: avoid divide-by-zero (INT 0)
+    CMP WORD PTR ELAPSED_CS, 0
+    JE MT_WPM_ZERO
+    MOV BX, 1
+
+MT_WPM_HAVE_SEC:
+    MOV CX, 12                  ; 60 s/min / 5 chars/word = 12
     MUL CX                      ; DX:AX = chars * 12
 
 MT_WPM_ROUND_DIV:
@@ -287,8 +281,22 @@ MT_DRAW_REPORT PROC
     MOV BL, MT_ATTR_BAD
     CALL MT_PRINT_UINT
 
-    ; Missing (Untyped)
+    ; Corrected (Fixed) Mistakes (row 10)
     MOV DH, 10
+    MOV DL, 4
+    MOV AH, MT_ATTR_LABEL
+    LEA SI, MT_MSG_FIXED
+    CALL MT_DRAW_STR_AT_ADV
+    MOV AX, FIXED_CNT
+    MOV BL, MT_ATTR_WARN
+    TEST AX, AX
+    JNZ MT_DR_FIX_CLR
+    MOV BL, MT_ATTR_GOOD
+MT_DR_FIX_CLR:
+    CALL MT_PRINT_UINT
+
+    ; Missing (Untyped) (row 11)
+    MOV DH, 11
     MOV DL, 4
     MOV AH, MT_ATTR_LABEL
     LEA SI, MT_MSG_MISSING
@@ -297,8 +305,8 @@ MT_DRAW_REPORT PROC
     MOV BL, MT_ATTR_WARN
     CALL MT_PRINT_UINT
 
-    ; Extra Characters
-    MOV DH, 11
+    ; Extra Characters (row 12)
+    MOV DH, 12
     MOV DL, 4
     MOV AH, MT_ATTR_LABEL
     LEA SI, MT_MSG_EXTRA
@@ -307,8 +315,8 @@ MT_DRAW_REPORT PROC
     MOV BL, MT_ATTR_WARN
     CALL MT_PRINT_UINT
 
-    ; Total Errors
-    MOV DH, 12
+    ; Total Errors (unfixed + missing + extra + fixed) (row 13)
+    MOV DH, 13
     MOV DL, 4
     MOV AH, MT_ATTR_LABEL
     LEA SI, MT_MSG_TOTALERR
@@ -321,8 +329,8 @@ MT_DRAW_REPORT PROC
 MT_DR_ERR_CLR:
     CALL MT_PRINT_UINT
 
-    ; Thin divider (row 13)
-    MOV DH, 13
+    ; Thin divider (row 14)
+    MOV DH, 14
     MOV DL, 2
     MOV AH, MT_ATTR_DIM
     LEA SI, MT_MSG_THIN
@@ -402,15 +410,15 @@ MT_DR_ACC_CLR:
     CALL MT_DRAW_STR_AT_ADV
     CALL MT_DRAW_RATING
 
-    ; Bottom rule (row 14)
-    MOV DH, 14
+    ; Bottom rule (row 15)
+    MOV DH, 15
     MOV DL, 2
     MOV AH, MT_ATTR_BORDER
     LEA SI, MT_MSG_RULE
     CALL MT_DRAW_STR_AT
 
-    ; Optional feedback tip or aborted note (row 16)
-    MOV DH, 16
+    ; Feedback message or aborted note (row 17)
+    MOV DH, 17
     MOV DL, 4
     CMP BYTE PTR TP_ABORTED, 1
     JNE MT_DR_TIP
@@ -420,27 +428,44 @@ MT_DR_ACC_CLR:
     JMP MT_DR_FOOTER
 
 MT_DR_TIP:
+    ; Say "Good job!!!" ONLY if 100% accurate with ZERO errors (incl. 0 fixed)
+    CMP WORD PTR LAST_ACC, 100
+    JNE MT_DR_NOT_PERF
+    CMP WORD PTR ERROR_CNT, 0
+    JNE MT_DR_NOT_PERF
+    MOV AX, TYPED_LEN
+    CMP AX, TARGET_LEN
+    JNE MT_DR_NOT_PERF
+    TEST AX, AX
+    JZ MT_DR_NOT_PERF
+
+    MOV AH, MT_ATTR_GOOD
+    LEA SI, MT_MSG_PERFECT
+    CALL MT_DRAW_STR_AT
+    JMP MT_DR_FOOTER
+
+MT_DR_NOT_PERF:
     CMP WORD PTR LAST_ACC, 80
-    JAE MT_DR_TIP_GOOD
+    JAE MT_DR_TIP_NICE
     MOV AH, MT_ATTR_WARN
     LEA SI, MT_MSG_TIP_ACC
     CALL MT_DRAW_STR_AT
     JMP MT_DR_FOOTER
 
-MT_DR_TIP_GOOD:
-    MOV AH, MT_ATTR_GOOD
-    LEA SI, MT_MSG_TIP_FAST
+MT_DR_TIP_NICE:
+    MOV AH, MT_ATTR_WARN
+    LEA SI, MT_MSG_NICE
     CALL MT_DRAW_STR_AT
 
 MT_DR_FOOTER:
-    MOV DH, 18
+    MOV DH, 19
     MOV DL, 4
     MOV AH, MT_ATTR_CYAN
     LEA SI, MT_MSG_PRESS
     CALL MT_DRAW_STR_AT
 
     ; Place hardware cursor after prompt
-    MOV DH, 18
+    MOV DH, 19
     MOV DL, 33
     CALL MT_SET_CURSOR
 
