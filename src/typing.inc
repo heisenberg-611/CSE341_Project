@@ -1,32 +1,40 @@
 ; ============================================================================
-; Feature 3 (Member 2): Real-Time Typing and Error Detection
+; Feature 3 (Member 2): Typing Session and Post-Session Error Detection
 ; ============================================================================
 ; Public Entry Point:
 ;   RUN_TYPING_SESSION
 ;
-; Responsibilities:
-; - Display TARGET_TEXT to the user (with built-in sample fallback if empty)
-; - Capture keystrokes in real time and record start/end time (INT 21H AH=2CH)
-; - Compare typed characters against TARGET_TEXT
-; - Detect incorrect, missing, and extra characters with immediate feedback
-; - Store results in TYPED_TEXT, TYPED_LEN, CORRECT_CNT, ERROR_CNT, ELAPSED_SEC
-;   (plus detailed counts WRONG_CNT, MISS_CNT, EXTRA_CNT, ELAPSED_CS)
+; Updated per faculty feedback:
+;   1. Immediate Real-Time Input & Single-Press Backspace:
+;      - TP_REFRESH_STEP is set to 1 in src/shared_data.inc so every typed
+;        character appears immediately (no invisible buffered chars waiting
+;        for a batch). Because TYPED_LEN always matches TP_DISP_LEN on screen,
+;        the very first [BkSp] press immediately erases the last visible
+;        character right-to-left.
+;      - (Note: changing TP_REFRESH_STEP to 5 or 6 switches back to batched
+;        updates if desired.)
+;   2. Coloring Only on Input Text:
+;      - TARGET_TEXT is drawn once in plain light gray (TP_ATTR_NORMAL) and is
+;        never recolored during typing or at session end.
+;      - TYPED_TEXT is colored green (correct) or red (incorrect / extra).
+;        Wrong spaces and extra characters use a red background so they remain
+;        clearly visible against the black screen.
+;   3. Statistics Only After Session Ends:
+;      - No live counters, no ticking clock, and no per-keystroke feedback
+;        messages are shown during typing.
+;      - Elapsed time and character counts are computed once on [Enter] (or
+;        [Esc]), and src/metrics.inc (ANALYZE_PERFORMANCE) renders the full
+;        statistics report immediately afterward.
 ;
-; Rendering (100% Native BIOS INT 10h — instant & guaranteed visible in emu8086):
-; - Uses INT 10h AH=02h / AH=09h / AH=13h (AL=00h) so emu8086's Screen window
-;   updates immediately on every keystroke with minimal emulated instructions
-;   (no stale/invisible 0B800h direct-memory writes).
-; - Uses blocking INT 16h/00h (zero idle CPU spin).
-; - Caches TP_FB_LEN & TP_FB_STATE to skip redundant feedback redraws and
-;   clear only trailing leftover characters.
-;
-; NOTE: All data/constants live in shared_data.inc (no .DATA/.CODE switches).
-;       All internal labels and helper PROCs use the TP_ prefix.
+; Rendering (100% Native BIOS INT 10h - fast & reliable in emu8086):
+;   - Uses INT 10h AH=02h / AH=09h / AH=13h (AL=00h) and blocking INT 16h/00h.
+;   - All data/constants live in src/shared_data.inc (no .DATA/.CODE switches).
+;   - All internal labels and helper PROCs use the TP_ prefix.
 ; ============================================================================
 
 ; ----------------------------------------------------------------------------
-; RUN_TYPING_SESSION - Interactive real-time typing session
-; IN:  TARGET_TEXT, TARGET_LEN (if 0, offers built-in sample text)
+; RUN_TYPING_SESSION - Interactive typing session (real-time; configurable step)
+; IN:  TARGET_TEXT, TARGET_LEN (if 0, offers built-in sample sentence)
 ; OUT: TYPED_TEXT, TYPED_LEN, CORRECT_CNT, WRONG_CNT, MISS_CNT, EXTRA_CNT,
 ;      ERROR_CNT, ELAPSED_SEC, ELAPSED_CS, TP_ABORTED
 ; NOTE: Preserves all registers.
@@ -39,7 +47,7 @@ RUN_TYPING_SESSION PROC
     PUSH SI
     PUSH DI
 
-    ; Reset all session outputs and UI cache
+    ; Reset all session outputs and batched-refresh tracking variables
     MOV WORD PTR TYPED_LEN, 0
     MOV WORD PTR CORRECT_CNT, 0
     MOV WORD PTR WRONG_CNT, 0
@@ -50,15 +58,11 @@ RUN_TYPING_SESSION PROC
     MOV WORD PTR ELAPSED_CS, 0
     MOV BYTE PTR TP_STARTED, 0
     MOV BYTE PTR TP_ABORTED, 0
-    MOV BYTE PTR TP_LAST_SEC, 0FFH
-    MOV WORD PTR TP_FB_LEN, 0
-    MOV BYTE PTR TP_FB_STATE, 0
-    MOV BYTE PTR TP_PEND_STAT, 0
-    MOV BYTE PTR TP_PEND_FB, 0
-    MOV BYTE PTR TP_PEND_EXP, 0
-    MOV BYTE PTR TP_PEND_GOT, 0
+    MOV BYTE PTR TP_REFRESH_CNT, 0
+    MOV WORD PTR TP_DISP_LEN, 0
+    MOV WORD PTR TP_DIRTY_FROM, 0
 
-    ; Check whether a target string was loaded (Features 1 & 2)
+    ; Check whether a target string was already loaded (Features 1 & 2)
     CMP WORD PTR TARGET_LEN, 0
     JNE TP_HAVE_TARGET
 
@@ -84,7 +88,7 @@ TP_HAVE_TARGET:
     MOV WORD PTR TARGET_LEN, TP_MAX_LEN
 TP_TGT_OK:
 
-    ; Fast clear TYPED_TEXT buffer (256 bytes = 128 words)
+    ; Clear TYPED_TEXT buffer (256 bytes = 128 words) using REP STOSW
     PUSH ES
     MOV AX, DS
     MOV ES, AX
@@ -95,7 +99,7 @@ TP_TGT_OK:
     REP STOSW
     POP ES
 
-    ; Enter clean 80x25 16-color text mode once and show normal underline cursor
+    ; Enter clean 80x25 16-color text mode once and show underline cursor
     MOV AX, 0003H
     INT 10H
     MOV AH, 01H
@@ -103,12 +107,13 @@ TP_TGT_OK:
     MOV CL, 07H
     INT 10H
 
-    ; Draw static layout, target text, status bar, and initial feedback
+    ; Draw static frame, plain target text, and initial info line
     CALL TP_DRAW_SCREEN
     CALL TP_MOVE_INPUT_CURSOR
 
-; --- Main Real-Time Typing Loop (drains 0/16 keyboard buffer rapidly) ---
+; --- Main Typing Loop (flushes every TP_REFRESH_STEP; 1 = real-time) ---
 TP_MAIN_LOOP:
+    ; Blocking wait for the next keystroke (avoids busy-loop CPU waste)
     MOV AH, 00H
     INT 16H
 
@@ -122,211 +127,127 @@ TP_MAIN_LOOP:
     JMP TP_HANDLE_ESC
 
 TP_CHK_ENTER:
-    ; Enter -> finish session and evaluate missing chars
+    ; Enter -> finish session, flush remaining chars, compute final stats
     CMP AL, 0DH
     JNE TP_CHK_BKSP
     JMP TP_HANDLE_ENTER
 
 TP_CHK_BKSP:
-    ; Backspace -> remove last typed char
+    ; Backspace -> delete last typed character
     CMP AL, 08H
     JNE TP_CHK_PRINT
     JMP TP_HANDLE_BKSP
 
 TP_CHK_PRINT:
-    ; Accept printable ASCII (' ' .. '~') only
+    ; Accept printable ASCII characters (' ' .. '~') only
     CMP AL, 20H
     JB TP_MAIN_LOOP
     CMP AL, 7EH
     JA TP_MAIN_LOOP
 
-    ; Guard against buffer full (255 chars)
+    ; Guard against exceeding the 255-character buffer limit
     MOV SI, TYPED_LEN
     CMP SI, TP_MAX_LEN
     JB TP_ACCEPT_CHAR
-    MOV BYTE PTR TP_PEND_FB, 4  ; Pending: Full
-    CALL TP_FLUSH_FEEDBACK
+
+    ; Buffer is full: flush any pending characters and show notice once
+    CALL TP_FLUSH_INPUT
+    MOV DH, 18
+    MOV AH, TP_ATTR_NORMAL
+    CALL TP_CLEAR_ROW
+    MOV DH, 18
+    MOV DL, TP_MARGIN_COL
+    MOV BL, TP_ATTR_WARN
+    LEA SI, TP_MSG_FULL
+    CALL TP_DRAW_STR_AT
+    CALL TP_MOVE_INPUT_CURSOR
     JMP TP_MAIN_LOOP
 
 TP_ACCEPT_CHAR:
-    ; Start timer on the very first printable character
+    ; Start timer on the very first printable character (even before first
+    ; screen refresh) so completion time is measured accurately.
     CMP BYTE PTR TP_STARTED, 1
     JE TP_TIMER_ON
     CALL TP_START_TIMER
     MOV BYTE PTR TP_STARTED, 1
 TP_TIMER_ON:
 
-    ; Save typed character (preserve AL in BL)
-    MOV BL, AL
-    MOV TYPED_TEXT[SI], BL
+    ; Save the typed character in memory
+    MOV TYPED_TEXT[SI], AL
 
-    ; Check if beyond TARGET_LEN (extra character)
-    CMP SI, TARGET_LEN
-    JB TP_COMPARE_CHAR
+    ; Mark the earliest index changed since the previous screen refresh
+    CMP SI, TP_DIRTY_FROM
+    JAE TP_ADD_DIRTY_OK
+    MOV TP_DIRTY_FROM, SI
+TP_ADD_DIRTY_OK:
 
-    ; --- EXTRA CHARACTER ---
-    INC WORD PTR EXTRA_CNT
-    MOV AX, SI
-    MOV DH, TP_INPUT_ROW
-    CALL TP_CALC_POS
-    MOV AL, BL
-    MOV AH, TP_ATTR_EXT_BG
-    CALL TP_PUT_CELL
-
-    MOV BYTE PTR TP_PEND_FB, 2  ; Pending: Extra
-    MOV AL, 3                   ; Stat changed: Extra
-    JMP TP_AFTER_CHAR
-
-TP_COMPARE_CHAR:
-    MOV BH, TARGET_TEXT[SI]
-    CMP BL, BH
-    JE TP_CHAR_MATCH
-
-    ; --- INCORRECT (MISMATCHED) CHARACTER ---
-    INC WORD PTR WRONG_CNT
-
-    MOV AX, SI
-    MOV CL, TP_ATTR_ERR_BG
-    CALL TP_DRAW_PAIR_CELLS
-
-    MOV TP_PEND_EXP, BH
-    MOV TP_PEND_GOT, BL
-    MOV BYTE PTR TP_PEND_FB, 6  ; Pending: Mismatch
-    MOV AL, 2                   ; Stat changed: Wrong
-    JMP TP_AFTER_CHAR
-
-TP_CHAR_MATCH:
-    ; --- CORRECT CHARACTER ---
-    INC WORD PTR CORRECT_CNT
-
-    MOV AX, SI
-    MOV CL, TP_ATTR_GOOD
-    CALL TP_DRAW_PAIR_CELLS
-
-    ; If exact end of target reached, prompt to press Enter
-    MOV AX, TYPED_LEN
-    INC AX
-    CMP AX, TARGET_LEN
-    JNE TP_FEEDBACK_OK
-    MOV BYTE PTR TP_PEND_FB, 5  ; Pending: EndHit
-    MOV AL, 1                   ; Stat changed: OK
-    JMP TP_AFTER_CHAR
-
-TP_FEEDBACK_OK:
-    MOV BYTE PTR TP_PEND_FB, 1  ; Pending: OK!
-    MOV AL, 1                   ; Stat changed: OK
-
-TP_AFTER_CHAR:
+    ; Advance typed length and count this keystroke toward the refresh batch
     INC WORD PTR TYPED_LEN
+    INC BYTE PTR TP_REFRESH_CNT
 
-TP_AFTER_EDIT:
-    ; Coalesce status/feedback/clock redraws when more keys wait in 0/16 buffer
-    CMP BYTE PTR TP_PEND_STAT, 0FFH
-    JE TP_AE_PEEK
-    MOV TP_PEND_STAT, AL
-TP_AE_PEEK:
-    MOV AH, 01H
-    INT 16H
-    JZ TP_FLUSH_UI
-    MOV BYTE PTR TP_PEND_STAT, 0FFH
+TP_CHECK_FLUSH:
+    ; Redraw the input area once TP_REFRESH_CNT reaches TP_REFRESH_STEP
+    ; (with TP_REFRESH_STEP = 1, every typed char appears immediately in real time).
+    MOV AL, TP_REFRESH_CNT
+    CMP AL, TP_REFRESH_STEP
+    JB TP_MAIN_LOOP
+
+    CALL TP_FLUSH_INPUT
     JMP TP_MAIN_LOOP
 
-TP_FLUSH_UI:
-    CMP BYTE PTR TP_PEND_STAT, 0FFH
-    JE TP_FLUSH_ALL_STAT
-    MOV AL, TP_PEND_STAT
-    CALL TP_UPDATE_STAT_ONE
-    JMP TP_FLUSH_REST
-TP_FLUSH_ALL_STAT:
-    CALL TP_UPDATE_STATUS
-TP_FLUSH_REST:
-    MOV BYTE PTR TP_PEND_STAT, 0
-    CALL TP_FLUSH_FEEDBACK
-    CALL TP_TICK_CLOCK
-    CALL TP_MOVE_INPUT_CURSOR
-    JMP TP_MAIN_LOOP
-
-; --- Backspace Handler ---
+; --- Backspace Handler (flushes immediately so 1 press erases right away) ---
 TP_HANDLE_BKSP:
     MOV SI, TYPED_LEN
     TEST SI, SI
     JNZ TP_DO_BKSP
-    JMP TP_MAIN_LOOP
+    JMP TP_MAIN_LOOP            ; Nothing to delete at index 0
 
 TP_DO_BKSP:
+    ; Remove last character from TYPED_TEXT buffer
     DEC SI
     MOV TYPED_LEN, SI
-
-    ; Undo running counter for removed position (track changed stat in CL)
-    CMP SI, TARGET_LEN
-    JB TP_BKSP_IN_TGT
-    XOR CL, CL
-    TEST WORD PTR EXTRA_CNT, 0FFFFH
-    JNZ TP_BKSP_DEC_EX
-    JMP TP_BKSP_CLEAR
-TP_BKSP_DEC_EX:
-    DEC WORD PTR EXTRA_CNT
-    MOV CL, 3
-    JMP TP_BKSP_CLEAR
-
-TP_BKSP_IN_TGT:
-    MOV AL, TYPED_TEXT[SI]
-    CMP AL, TARGET_TEXT[SI]
-    JNE TP_BKSP_WAS_WRONG
-    XOR CL, CL
-    TEST WORD PTR CORRECT_CNT, 0FFFFH
-    JZ TP_BKSP_RESTORE_TGT
-    DEC WORD PTR CORRECT_CNT
-    MOV CL, 1
-    JMP TP_BKSP_RESTORE_TGT
-
-TP_BKSP_WAS_WRONG:
-    XOR CL, CL
-    TEST WORD PTR WRONG_CNT, 0FFFFH
-    JZ TP_BKSP_RESTORE_TGT
-    DEC WORD PTR WRONG_CNT
-    MOV CL, 2
-
-TP_BKSP_RESTORE_TGT:
-    MOV AX, SI
-    MOV DH, TP_TARGET_ROW
-    CALL TP_CALC_POS
-    MOV AL, TARGET_TEXT[SI]
-    CALL TP_SANITIZE_CH
-    MOV AH, TP_ATTR_NORMAL
-    CALL TP_PUT_CELL
-
-TP_BKSP_CLEAR:
     MOV BYTE PTR TYPED_TEXT[SI], 0
-    MOV AX, SI
-    MOV DH, TP_INPUT_ROW
-    CALL TP_CALC_POS
-    MOV AL, ' '
-    MOV AH, TP_ATTR_NORMAL
-    CALL TP_PUT_CELL
 
-    MOV BYTE PTR TP_PEND_FB, 3  ; Pending: BkSp
-    MOV AL, CL
-    JMP TP_AFTER_EDIT
+    ; If we backspaced earlier than TP_DIRTY_FROM, pull TP_DIRTY_FROM back
+    ; so the flush syncs everything up to the new TYPED_LEN.
+    CMP SI, TP_DIRTY_FROM
+    JAE TP_BKSP_DIRTY_OK
+    MOV TP_DIRTY_FROM, SI
+TP_BKSP_DIRTY_OK:
 
-; --- Enter Handler (Complete Session) ---
+    ; Refresh immediately instead of waiting for TP_REFRESH_STEP so the
+    ; character disappears right away on the first backspace press
+    ; (and resets TP_REFRESH_CNT = 0 inside TP_FLUSH_INPUT).
+    CALL TP_FLUSH_INPUT
+    JMP TP_MAIN_LOOP
+
+; --- Enter Handler (Complete Session & Compute Stats Once) ---
 TP_HANDLE_ENTER:
+    ; Always flush any remaining buffered characters (< TP_REFRESH_STEP)
+    ; so the user sees their complete colored input before leaving this screen.
+    CALL TP_FLUSH_INPUT
+
+    ; Calculate elapsed time once (only if the user typed at least 1 char)
     CMP BYTE PTR TP_STARTED, 1
     JNE TP_ENTER_NO_TIME
     CALL TP_CALC_ELAPSED
 TP_ENTER_NO_TIME:
-    CALL TP_RECOUNT_ALL
-    CALL TP_HIGHLIGHT_MISSING
-    CALL TP_UPDATE_STATUS
 
-    MOV DH, 19
+    ; Single authoritative pass to compute CORRECT/WRONG/MISS/EXTRA/ERROR counts
+    CALL TP_RECOUNT_ALL
+
+    ; Clear row 18 (removes any buffer-full warning) and display done prompt
+    MOV DH, 18
+    MOV AH, TP_ATTR_NORMAL
+    CALL TP_CLEAR_ROW
+    MOV DH, 18
     MOV DL, TP_MARGIN_COL
     MOV BL, TP_ATTR_CYAN
-    MOV CX, 63
     LEA SI, TP_MSG_DONE
-    CALL TP_PUT_STR_N
+    CALL TP_DRAW_STR_AT
 
-    MOV DH, 19
+    ; Park cursor right after the message and wait for keypress
+    MOV DH, 18
     MOV DL, 65
     CALL TP_SET_CURSOR
     MOV AH, 00H
@@ -335,6 +256,10 @@ TP_ENTER_NO_TIME:
 
 ; --- Esc Handler (Cancel Session) ---
 TP_HANDLE_ESC:
+    ; Flush any remaining buffered characters for visual consistency
+    CALL TP_FLUSH_INPUT
+
+    ; Mark session aborted and store cancelled summary metrics
     MOV BYTE PTR TP_ABORTED, 1
     MOV WORD PTR TYPED_LEN, 0
     MOV WORD PTR CORRECT_CNT, 0
@@ -346,16 +271,16 @@ TP_HANDLE_ESC:
     MOV WORD PTR ELAPSED_SEC, 0
     MOV WORD PTR ELAPSED_CS, 0
 
-    CALL TP_UPDATE_STATUS
-
-    MOV DH, 19
+    MOV DH, 18
+    MOV AH, TP_ATTR_NORMAL
+    CALL TP_CLEAR_ROW
+    MOV DH, 18
     MOV DL, TP_MARGIN_COL
     MOV BL, TP_ATTR_WARN
-    MOV CX, 47
     LEA SI, TP_MSG_CANCEL
-    CALL TP_PUT_STR_N
+    CALL TP_DRAW_STR_AT
 
-    MOV DH, 19
+    MOV DH, 18
     MOV DL, 49
     CALL TP_SET_CURSOR
     MOV AH, 00H
@@ -370,6 +295,125 @@ TP_EXIT:
     POP AX
     RET
 RUN_TYPING_SESSION ENDP
+
+; ----------------------------------------------------------------------------
+; TP_FLUSH_INPUT - Draw all buffered input changes in one batched screen update
+;
+; How batching works:
+;   - TP_DIRTY_FROM : lowest index changed since the last refresh
+;   - TYPED_LEN     : current number of characters stored in TYPED_TEXT
+;   - TP_DISP_LEN   : number of characters currently visible on screen
+;
+;   Step 1: Redraw TYPED_TEXT[TP_DIRTY_FROM .. TYPED_LEN - 1] with green/red
+;           color depending on whether each character matches TARGET_TEXT.
+;   Step 2: If the user backspaced past previously shown characters
+;           (TYPED_LEN < TP_DISP_LEN), erase indices from right to left
+;           [TP_DISP_LEN - 1 .. TYPED_LEN] so characters disappear naturally
+;           (e.g. "brown" -> erase 'n', then 'w', then 'o').
+;   Step 3: Sync TP_DISP_LEN & TP_DIRTY_FROM to TYPED_LEN, reset
+;           TP_REFRESH_CNT = 0, and move the hardware cursor to TYPED_LEN.
+;
+; NOTE: Target text is NEVER touched here. Preserves all registers.
+; ----------------------------------------------------------------------------
+TP_FLUSH_INPUT PROC
+    PUSH AX
+    PUSH DX
+    PUSH SI
+
+    ; Step 1: Draw newly typed or modified characters [TP_DIRTY_FROM .. TYPED_LEN-1]
+    MOV SI, TP_DIRTY_FROM
+TP_FI_DRAW_LOOP:
+    CMP SI, TYPED_LEN
+    JAE TP_FI_ERASE
+
+    CALL TP_GET_CHAR_ATTR       ; OUT: AL = sanitized char, AH = green/red attr
+    PUSH AX                     ; Save char + attr while calculating position
+
+    MOV AX, SI
+    MOV DH, TP_INPUT_ROW
+    CALL TP_CALC_POS            ; OUT: DH = screen row, DL = screen col
+
+    POP AX                      ; Restore AL = char, AH = color attribute
+    CALL TP_PUT_CELL
+
+    INC SI
+    JMP TP_FI_DRAW_LOOP
+
+TP_FI_ERASE:
+    ; Step 2: Erase leftover characters right-to-left when TYPED_LEN shrank
+    ;         (e.g. for "brown" with 3 backspaces: erase 'n', then 'w', then 'o').
+    MOV SI, TP_DISP_LEN
+TP_FI_ERASE_LOOP:
+    CMP SI, TYPED_LEN
+    JBE TP_FI_COMMIT            ; Unsigned stop when SI <= TYPED_LEN (never underflows 0)
+
+    DEC SI                      ; Step backward to the rightmost remaining leftover char
+    MOV AX, SI
+    MOV DH, TP_INPUT_ROW
+    CALL TP_CALC_POS            ; OUT: DH = screen row, DL = screen col
+    MOV AL, ' '
+    MOV AH, TP_ATTR_NORMAL
+    CALL TP_PUT_CELL
+    JMP TP_FI_ERASE_LOOP
+
+TP_FI_COMMIT:
+    ; Step 3: Record that screen now matches TYPED_TEXT[0 .. TYPED_LEN-1]
+    MOV AX, TYPED_LEN
+    MOV TP_DISP_LEN, AX
+    MOV TP_DIRTY_FROM, AX
+    MOV BYTE PTR TP_REFRESH_CNT, 0
+
+    ; Move blinking underline cursor to the end of the displayed input
+    CALL TP_MOVE_INPUT_CURSOR
+
+    POP SI
+    POP DX
+    POP AX
+    RET
+TP_FLUSH_INPUT ENDP
+
+; ----------------------------------------------------------------------------
+; TP_GET_CHAR_ATTR - Decide display char & green/red color for TYPED_TEXT[SI]
+; IN:  SI = character index (0..254)
+; OUT: AL = printable character (20h..7Eh)
+;      AH = VGA color attribute:
+;           - TP_ATTR_GOOD   (0Ah, light green)  : matches TARGET_TEXT[SI]
+;           - TP_ATTR_BAD    (0Ch, light red)    : wrong non-space character
+;           - TP_ATTR_ERR_BG (4Fh, white on red) : wrong space (visible block)
+;           - TP_ATTR_EXT_BG (4Eh, yellow on red): extra char past TARGET_LEN
+; NOTE: Preserves all registers except AX.
+; ----------------------------------------------------------------------------
+TP_GET_CHAR_ATTR PROC
+    MOV AL, TYPED_TEXT[SI]      ; Load the character the user typed
+
+    CMP SI, TARGET_LEN          ; Beyond end of target text?
+    JAE TP_GCA_EXTRA            ; Yes -> extra character
+
+    CMP AL, TARGET_TEXT[SI]     ; Compare typed char with expected target char
+    JE TP_GCA_CORRECT           ; Match -> green
+
+    ; Mismatch: a red space on a black background would be invisible, so use
+    ; a red background for wrong spaces and bright red text for other chars.
+    CMP AL, ' '
+    JE TP_GCA_WRONG_SPC
+    MOV AH, TP_ATTR_BAD
+    JMP TP_GCA_SANITIZE
+
+TP_GCA_WRONG_SPC:
+    MOV AH, TP_ATTR_ERR_BG
+    JMP TP_GCA_SANITIZE
+
+TP_GCA_EXTRA:
+    MOV AH, TP_ATTR_EXT_BG
+    JMP TP_GCA_SANITIZE
+
+TP_GCA_CORRECT:
+    MOV AH, TP_ATTR_GOOD
+
+TP_GCA_SANITIZE:
+    CALL TP_SANITIZE_CH         ; Guarantee printable ASCII (20h..7Eh)
+    RET
+TP_GET_CHAR_ATTR ENDP
 
 ; ----------------------------------------------------------------------------
 ; TP_LOAD_SAMPLE - Copy built-in sample sentence into TARGET_TEXT
@@ -402,51 +446,8 @@ TP_LOAD_SAMPLE PROC
 TP_LOAD_SAMPLE ENDP
 
 ; ----------------------------------------------------------------------------
-; TP_DRAW_PAIR_CELLS - Update target & input cell via native BIOS INT 10h
-; IN:  AX = char index (0..254), BH = target char, BL = typed char, CL = attr
-; NOTE: Preserves all registers. Avoids parenthesized EQU math for emu8086.
-; ----------------------------------------------------------------------------
-TP_DRAW_PAIR_CELLS PROC
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH DX
-
-    ; Compute row_off (0..3) and col (2..77) from index AX
-    XOR DH, DH
-    CALL TP_CALC_POS            ; DH = row_off, DL = col
-
-    ; Save base (row_off, col) and (target, typed)
-    PUSH DX
-    PUSH BX
-
-    ; Draw target character at row (TP_TARGET_ROW + row_off)
-    ADD DH, TP_TARGET_ROW
-    MOV AL, BH
-    CALL TP_SANITIZE_CH
-    MOV AH, CL
-    CALL TP_PUT_CELL
-
-    ; Restore base (row_off, col) and (target, typed)
-    POP BX
-    POP DX
-
-    ; Draw typed character at row (TP_INPUT_ROW + row_off)
-    ADD DH, TP_INPUT_ROW
-    MOV AL, BL
-    CALL TP_SANITIZE_CH
-    MOV AH, CL
-    CALL TP_PUT_CELL
-
-    POP DX
-    POP CX
-    POP BX
-    POP AX
-    RET
-TP_DRAW_PAIR_CELLS ENDP
-
-; ----------------------------------------------------------------------------
-; TP_DRAW_SCREEN - Draw static UI frame, target text, status & feedback rows
+; TP_DRAW_SCREEN - Draw static UI frame, plain target text, and hint line
+;                  (no real-time stats or live feedback row)
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
 TP_DRAW_SCREEN PROC
@@ -456,21 +457,21 @@ TP_DRAW_SCREEN PROC
     PUSH DX
     PUSH SI
 
-    ; Header bar on row 0 (2 BIOS calls total)
+    ; Header bar on row 0
     MOV DH, 0
     MOV AH, TP_ATTR_HEADER
     CALL TP_CLEAR_ROW
     MOV DH, 0
     MOV DL, TP_MARGIN_COL
     MOV BL, TP_ATTR_HEADER
-    LEA SI, TP_MSG_HDR
+    LEA SI, TP_MSG_HDR_SIM
     CALL TP_DRAW_STR_AT
 
     ; Help line on row 1
     MOV DH, 1
     MOV DL, TP_MARGIN_COL
     MOV BL, TP_ATTR_NORMAL
-    LEA SI, TP_MSG_HELP
+    LEA SI, TP_MSG_HELP_SIM
     CALL TP_DRAW_STR_AT
 
     ; Top separator on row 2
@@ -485,7 +486,7 @@ TP_DRAW_SCREEN PROC
     LEA SI, TP_MSG_TGT_LBL
     CALL TP_DRAW_STR_AT
 
-    ; Target text in chunks of <= 76 chars via INT 10h/13h (1 call for sample!)
+    ; Target text drawn ONCE in plain light gray (never colored!)
     MOV AX, TARGET_LEN
     LEA SI, TARGET_TEXT
     MOV DH, TP_TARGET_ROW
@@ -518,64 +519,12 @@ TP_DS_NO_TGT:
     MOV AH, TP_ATTR_DIM
     CALL TP_DRAW_SEP_ROW
 
-    ; Status line labels on row 16
+    ; Static note on row 16 (statistics are shown only after session ends)
     MOV DH, TP_STATUS_ROW
-    MOV DL, 2
-    MOV BL, TP_ATTR_CYAN
-    LEA SI, TP_MSG_S_TYPED
+    MOV DL, TP_MARGIN_COL
+    MOV BL, TP_ATTR_NORMAL
+    LEA SI, TP_MSG_INFO_SIM
     CALL TP_DRAW_STR_AT
-
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 11
-    MOV AL, '/'
-    MOV AH, TP_ATTR_DIM
-    CALL TP_PUT_CELL
-
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 17
-    MOV BL, TP_ATTR_GOOD
-    LEA SI, TP_MSG_S_OK
-    CALL TP_DRAW_STR_AT
-
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 25
-    MOV BL, TP_ATTR_BAD
-    LEA SI, TP_MSG_S_WRONG
-    CALL TP_DRAW_STR_AT
-
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 36
-    MOV BL, TP_ATTR_WARN
-    LEA SI, TP_MSG_S_EXTRA
-    CALL TP_DRAW_STR_AT
-
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 47
-    MOV BL, TP_ATTR_WARN
-    LEA SI, TP_MSG_S_MISS
-    CALL TP_DRAW_STR_AT
-
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 58
-    MOV BL, TP_ATTR_CYAN
-    LEA SI, TP_MSG_S_TIME
-    CALL TP_DRAW_STR_AT
-
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 66
-    MOV AL, 's'
-    MOV AH, TP_ATTR_NORMAL
-    CALL TP_PUT_CELL
-
-    ; Initial status numbers
-    CALL TP_UPDATE_STATUS
-
-    ; Initial feedback message (45 chars)
-    MOV AH, TP_ATTR_WARN
-    MOV BL, 0
-    MOV CX, 45
-    LEA SI, TP_MSG_READY
-    CALL TP_SHOW_FEEDBACK_N
 
     POP SI
     POP DX
@@ -584,381 +533,6 @@ TP_DS_NO_TGT:
     POP AX
     RET
 TP_DRAW_SCREEN ENDP
-
-; ----------------------------------------------------------------------------
-; TP_UPDATE_STATUS - Refresh all numeric counters on TP_STATUS_ROW
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_UPDATE_STATUS PROC
-    PUSH AX
-    PUSH BX
-    PUSH DX
-
-    MOV DH, TP_STATUS_ROW
-
-    MOV AX, TYPED_LEN
-    MOV DL, 8
-    MOV BL, TP_ATTR_NORMAL
-    CALL TP_PUT_UINT3
-
-    MOV AX, TARGET_LEN
-    MOV DL, 12
-    MOV BL, TP_ATTR_NORMAL
-    CALL TP_PUT_UINT3
-
-    MOV AX, CORRECT_CNT
-    MOV DL, 20
-    MOV BL, TP_ATTR_GOOD
-    CALL TP_PUT_UINT3
-
-    MOV AX, WRONG_CNT
-    MOV DL, 31
-    MOV BL, TP_ATTR_BAD
-    CALL TP_PUT_UINT3
-
-    MOV AX, EXTRA_CNT
-    MOV DL, 42
-    MOV BL, TP_ATTR_WARN
-    CALL TP_PUT_UINT3
-
-    MOV AX, MISS_CNT
-    MOV DL, 52
-    MOV BL, TP_ATTR_WARN
-    CALL TP_PUT_UINT3
-
-    MOV AX, ELAPSED_SEC
-    MOV DL, 63
-    MOV BL, TP_ATTR_NORMAL
-    CALL TP_PUT_UINT3
-
-    POP DX
-    POP BX
-    POP AX
-    RET
-TP_UPDATE_STATUS ENDP
-
-; ----------------------------------------------------------------------------
-; TP_UPDATE_STAT_ONE - Fast update of TYPED_LEN + one changed counter
-; IN:  AL = 0 (Typed only), 1 (OK), 2 (Wrong), 3 (Extra)
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_UPDATE_STAT_ONE PROC
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH DX
-
-    MOV CH, AL
-    MOV DH, TP_STATUS_ROW
-
-    MOV AX, TYPED_LEN
-    MOV DL, 8
-    MOV BL, TP_ATTR_NORMAL
-    CALL TP_PUT_UINT3
-
-    CMP CH, 1
-    JE TP_USO_OK
-    CMP CH, 2
-    JE TP_USO_WRONG
-    CMP CH, 3
-    JE TP_USO_EXTRA
-    JMP TP_USO_DONE
-
-TP_USO_OK:
-    MOV AX, CORRECT_CNT
-    MOV DL, 20
-    MOV BL, TP_ATTR_GOOD
-    CALL TP_PUT_UINT3
-    JMP TP_USO_DONE
-
-TP_USO_WRONG:
-    MOV AX, WRONG_CNT
-    MOV DL, 31
-    MOV BL, TP_ATTR_BAD
-    CALL TP_PUT_UINT3
-    JMP TP_USO_DONE
-
-TP_USO_EXTRA:
-    MOV AX, EXTRA_CNT
-    MOV DL, 42
-    MOV BL, TP_ATTR_WARN
-    CALL TP_PUT_UINT3
-
-TP_USO_DONE:
-    POP DX
-    POP CX
-    POP BX
-    POP AX
-    RET
-TP_UPDATE_STAT_ONE ENDP
-
-; ----------------------------------------------------------------------------
-; TP_SHOW_FEEDBACK_N - Draw feedback message via INT 10h/13h; skip if cached
-; IN:  DS:SI -> string, CX = exact length, AH = attr, BL = cache ID (0=none)
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_SHOW_FEEDBACK_N PROC
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH DX
-
-    TEST BL, BL
-    JZ TP_SF_DRAW
-    CMP BL, TP_FB_STATE
-    JE TP_SF_DONE
-
-TP_SF_DRAW:
-    MOV TP_FB_STATE, BL
-
-    MOV DH, TP_FEEDBACK_ROW
-    MOV DL, TP_MARGIN_COL
-    MOV BL, AH                  ; Attr for TP_PUT_STR_N
-    CALL TP_PUT_STR_N
-
-    CALL TP_PAD_FB_TAIL
-
-TP_SF_DONE:
-    POP DX
-    POP CX
-    POP BX
-    POP AX
-    RET
-TP_SHOW_FEEDBACK_N ENDP
-
-; ----------------------------------------------------------------------------
-; TP_FLUSH_FEEDBACK - Render pending feedback mode with 1 INT 10h/13h call
-; IN:  TP_PEND_FB (1..5 static, 6 mismatch), TP_PEND_EXP, TP_PEND_GOT
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_FLUSH_FEEDBACK PROC
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH SI
-
-    MOV AL, TP_PEND_FB
-    CMP AL, 1
-    JNE TP_FFB_C2
-    JMP TP_FFB_OK
-TP_FFB_C2:
-    CMP AL, 2
-    JNE TP_FFB_C3
-    JMP TP_FFB_EXTRA
-TP_FFB_C3:
-    CMP AL, 3
-    JNE TP_FFB_C4
-    JMP TP_FFB_BKSP
-TP_FFB_C4:
-    CMP AL, 4
-    JNE TP_FFB_C5
-    JMP TP_FFB_FULL
-TP_FFB_C5:
-    CMP AL, 5
-    JNE TP_FFB_C6
-    JMP TP_FFB_END
-TP_FFB_C6:
-    CMP AL, 6
-    JNE TP_FFB_SKIP
-    JMP TP_FFB_MIS
-TP_FFB_SKIP:
-    JMP TP_FFB_DONE
-
-TP_FFB_OK:
-    MOV AH, TP_ATTR_GOOD
-    MOV BL, 1
-    MOV CX, 3
-    LEA SI, TP_MSG_OK
-    CALL TP_SHOW_FEEDBACK_N
-    JMP TP_FFB_DONE
-
-TP_FFB_EXTRA:
-    MOV AH, TP_ATTR_WARN
-    MOV BL, 2
-    MOV CX, 61
-    LEA SI, TP_MSG_EXTRA
-    CALL TP_SHOW_FEEDBACK_N
-    JMP TP_FFB_DONE
-
-TP_FFB_BKSP:
-    MOV AH, TP_ATTR_NORMAL
-    MOV BL, 3
-    MOV CX, 18
-    LEA SI, TP_MSG_BKSP
-    CALL TP_SHOW_FEEDBACK_N
-    JMP TP_FFB_DONE
-
-TP_FFB_FULL:
-    MOV AH, TP_ATTR_WARN
-    MOV BL, 4
-    MOV CX, 58
-    LEA SI, TP_MSG_FULL
-    CALL TP_SHOW_FEEDBACK_N
-    JMP TP_FFB_DONE
-
-TP_FFB_END:
-    MOV AH, TP_ATTR_GOOD
-    MOV BL, 5
-    MOV CX, 45
-    LEA SI, TP_MSG_END_HIT
-    CALL TP_SHOW_FEEDBACK_N
-    JMP TP_FFB_DONE
-
-TP_FFB_MIS:
-    MOV AL, TP_PEND_EXP
-    MOV AH, TP_PEND_GOT
-    CALL TP_SHOW_MISMATCH
-
-TP_FFB_DONE:
-    POP SI
-    POP CX
-    POP BX
-    POP AX
-    RET
-TP_FLUSH_FEEDBACK ENDP
-
-; ----------------------------------------------------------------------------
-; TP_SHOW_MISMATCH - Build "Mistake! Expected 'X', got 'Y'" in TP_FB_BUF and
-;                    emit in ONE single INT 10h/13h call (replaces 11 calls!)
-; IN:  AL = expected char, AH = typed char
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_SHOW_MISMATCH PROC
-    PUSH ES
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH DX
-    PUSH SI
-    PUSH DI
-
-    MOV BX, AX                  ; BL = expected, BH = typed
-    MOV BYTE PTR TP_FB_STATE, 0
-
-    MOV AX, DS
-    MOV ES, AX
-    CLD
-    LEA DI, TP_FB_BUF
-
-    ; "Mistake! Expected '" (19)
-    LEA SI, TP_MSG_EXP
-    MOV CX, 19
-    REP MOVSB
-
-    ; Expected char (or "<SPC>")
-    CMP BL, ' '
-    JNE TP_SM_EXP_CH
-    LEA SI, TP_MSG_SPC_TOK
-    MOV CX, 5
-    REP MOVSB
-    JMP TP_SM_MID
-TP_SM_EXP_CH:
-    MOV AL, BL
-    CALL TP_SANITIZE_CH
-    STOSB
-
-TP_SM_MID:
-    ; "', got '" (8)
-    LEA SI, TP_MSG_GOT
-    MOV CX, 8
-    REP MOVSB
-
-    ; Typed char (or "<SPC>")
-    CMP BH, ' '
-    JNE TP_SM_GOT_CH
-    LEA SI, TP_MSG_SPC_TOK
-    MOV CX, 5
-    REP MOVSB
-    JMP TP_SM_END
-TP_SM_GOT_CH:
-    MOV AL, BH
-    CALL TP_SANITIZE_CH
-    STOSB
-
-TP_SM_END:
-    ; "'" (1)
-    MOV AL, 27H
-    STOSB
-
-    ; new_len = DI - OFFSET TP_FB_BUF
-    MOV DX, DI
-    LEA AX, TP_FB_BUF
-    SUB DX, AX                  ; DX = new_len
-
-    ; Pad trailing spaces inside TP_FB_BUF up to old TP_FB_LEN (<= 76)
-    MOV CX, DX                  ; CX = draw_len (at least new_len)
-    CMP CX, TP_FB_LEN
-    JAE TP_SM_DRAW
-    MOV AX, TP_FB_LEN
-    CMP AX, 76
-    JBE TP_SM_PAD_OK
-    MOV AX, 76
-TP_SM_PAD_OK:
-    MOV BX, AX                  ; BX = min(old_len, 76)
-    SUB AX, CX                  ; AX = trailing spaces to append
-    PUSH CX
-    MOV CX, AX
-    MOV AL, ' '
-    REP STOSB
-    POP CX
-    MOV CX, BX                  ; draw_len = min(old_len, 76)
-
-TP_SM_DRAW:
-    MOV TP_FB_LEN, DX           ; Save real text length
-
-    MOV DH, TP_FEEDBACK_ROW
-    MOV DL, TP_MARGIN_COL
-    MOV BL, TP_ATTR_BAD
-    LEA SI, TP_FB_BUF
-    CALL TP_PUT_STR_N
-
-    POP DI
-    POP SI
-    POP DX
-    POP CX
-    POP BX
-    POP AX
-    POP ES
-    RET
-TP_SHOW_MISMATCH ENDP
-
-; ----------------------------------------------------------------------------
-; TP_PAD_FB_TAIL - Blank only leftover chars past new feedback length CX
-; IN:  CX = new feedback length
-; OUT: Updates TP_FB_LEN = CX
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_PAD_FB_TAIL PROC
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH DX
-
-    CMP CX, TP_FB_LEN
-    JAE TP_PF_SAVE
-
-    MOV AX, TP_FB_LEN
-    SUB AX, CX                  ; AX = trailing spaces to erase
-    MOV DH, TP_FEEDBACK_ROW
-    MOV DL, TP_MARGIN_COL
-    ADD DL, CL
-    CALL TP_SET_CURSOR
-
-    MOV CX, AX
-    MOV AH, 09H
-    MOV AL, ' '
-    XOR BH, BH
-    MOV BL, TP_ATTR_NORMAL
-    INT 10H
-
-TP_PF_SAVE:
-    POP DX
-    POP CX
-    MOV TP_FB_LEN, CX
-    POP BX
-    POP AX
-    RET
-TP_PAD_FB_TAIL ENDP
 
 ; ----------------------------------------------------------------------------
 ; TP_START_TIMER - Snapshot system time into TP_START_* via INT 21h / AH=2Ch
@@ -975,45 +549,12 @@ TP_START_TIMER PROC
     MOV TP_START_MIN, CL
     MOV TP_START_SEC, DH
     MOV TP_START_CS, DL
-    MOV TP_LAST_SEC, DH
 
     POP DX
     POP CX
     POP AX
     RET
 TP_START_TIMER ENDP
-
-; ----------------------------------------------------------------------------
-; TP_TICK_CLOCK - Update only the 3-digit seconds counter when second changes
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_TICK_CLOCK PROC
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH DX
-
-    MOV AH, 2CH
-    INT 21H
-    CMP DH, TP_LAST_SEC
-    JE TP_TC_DONE
-    MOV TP_LAST_SEC, DH
-
-    CALL TP_CALC_ELAPSED
-
-    MOV AX, ELAPSED_SEC
-    MOV DH, TP_STATUS_ROW
-    MOV DL, 63
-    MOV BL, TP_ATTR_NORMAL
-    CALL TP_PUT_UINT3
-
-TP_TC_DONE:
-    POP DX
-    POP CX
-    POP BX
-    POP AX
-    RET
-TP_TICK_CLOCK ENDP
 
 ; ----------------------------------------------------------------------------
 ; TP_CALC_ELAPSED - Compute elapsed seconds & centiseconds since TP_START_*
@@ -1037,7 +578,7 @@ TP_CALC_ELAPSED PROC
     XOR BX, BX
     MOV BL, TP_START_CS
     SUB AX, BX
-    XOR DI, DI
+    XOR DI, DI                  ; DI = borrow flag
     JNS TP_CE_CS_OK
     ADD AX, 100
     MOV DI, 1
@@ -1083,7 +624,7 @@ TP_CE_MIN_OK:
     ADD AX, 24
 TP_CE_HR_OK:
 
-    ; Clamp if >= 18 hours to avoid 16-bit overflow (17*3600 + 59*60 + 59 = 64799)
+    ; Clamp if >= 18 hours to avoid 16-bit overflow (17*3600+59*60+59 = 64799)
     CMP AX, 18
     JB TP_CE_COMBINE
     POP AX                      ; Balance stack
@@ -1116,7 +657,7 @@ TP_CE_DONE:
 TP_CALC_ELAPSED ENDP
 
 ; ----------------------------------------------------------------------------
-; TP_RECOUNT_ALL - Authoritative pass comparing TARGET_TEXT vs TYPED_TEXT
+; TP_RECOUNT_ALL - Single post-session pass comparing TARGET_TEXT vs TYPED_TEXT
 ; OUT: CORRECT_CNT, WRONG_CNT, MISS_CNT, EXTRA_CNT, ERROR_CNT
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
@@ -1127,16 +668,17 @@ TP_RECOUNT_ALL PROC
     PUSH DX
     PUSH SI
 
-    XOR AX, AX
-    XOR BX, BX
+    XOR AX, AX                  ; AX = correct count
+    XOR BX, BX                  ; BX = wrong count
 
+    ; Overlap length = min(TARGET_LEN, TYPED_LEN)
     MOV CX, TARGET_LEN
     CMP CX, TYPED_LEN
     JBE TP_RC_MIN_OK
     MOV CX, TYPED_LEN
 TP_RC_MIN_OK:
     XOR SI, SI
-    JCXZ TP_RC_OVERLAP_DONE
+    JCXZ TP_RC_OVERLAP_DONE     ; Guard LOOP against CX == 0 (would wrap 65536)
 TP_RC_LOOP:
     MOV DL, TYPED_TEXT[SI]
     CMP DL, TARGET_TEXT[SI]
@@ -1153,6 +695,7 @@ TP_RC_OVERLAP_DONE:
     MOV CORRECT_CNT, AX
     MOV WRONG_CNT, BX
 
+    ; Compare lengths to find missing or extra characters
     MOV AX, TARGET_LEN
     MOV CX, TYPED_LEN
     CMP CX, AX
@@ -1189,63 +732,7 @@ TP_RC_SUM:
 TP_RECOUNT_ALL ENDP
 
 ; ----------------------------------------------------------------------------
-; TP_HIGHLIGHT_MISSING - Color untyped target characters via INT 10h/13h
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_HIGHLIGHT_MISSING PROC
-    PUSH AX
-    PUSH BX
-    PUSH CX
-    PUSH DX
-    PUSH SI
-
-    MOV SI, TYPED_LEN
-    MOV AX, TARGET_LEN
-    CMP SI, AX
-    JB TP_HM_START
-    JMP TP_HM_DONE
-TP_HM_START:
-    SUB AX, SI                  ; Remaining missing chars (>= 1)
-
-    PUSH AX
-    MOV AX, SI
-    MOV DH, TP_TARGET_ROW
-    CALL TP_CALC_POS            ; DH = row, DL = col
-    POP AX
-
-    ADD SI, OFFSET TARGET_TEXT
-    MOV BL, TP_ATTR_MISS_BG
-
-TP_HM_LOOP:
-    TEST AX, AX
-    JZ TP_HM_DONE
-
-    ; Remaining space on current line = 78 - DL (no EQU arithmetic)
-    XOR CH, CH
-    MOV CL, 78
-    SUB CL, DL
-    CMP AX, CX
-    JAE TP_HM_PUT
-    MOV CX, AX
-TP_HM_PUT:
-    CALL TP_PUT_STR_N
-    ADD SI, CX
-    SUB AX, CX
-    INC DH
-    MOV DL, TP_MARGIN_COL
-    JMP TP_HM_LOOP
-
-TP_HM_DONE:
-    POP SI
-    POP DX
-    POP CX
-    POP BX
-    POP AX
-    RET
-TP_HIGHLIGHT_MISSING ENDP
-
-; ----------------------------------------------------------------------------
-; TP_MOVE_INPUT_CURSOR - Place hardware cursor at current input position
+; TP_MOVE_INPUT_CURSOR - Place hardware cursor at current TYPED_LEN position
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
 TP_MOVE_INPUT_CURSOR PROC
@@ -1255,7 +742,7 @@ TP_MOVE_INPUT_CURSOR PROC
     MOV AX, TYPED_LEN
     CMP AX, TP_MAX_LEN
     JB TP_MIC_OK
-    MOV AX, 254
+    MOV AX, 254                 ; Keep cursor inside valid 0..254 cell range
 TP_MIC_OK:
     MOV DH, TP_INPUT_ROW
     CALL TP_CALC_POS
@@ -1274,8 +761,8 @@ TP_MOVE_INPUT_CURSOR ENDP
 ; ----------------------------------------------------------------------------
 TP_CALC_POS PROC
     PUSH BX
-    MOV BL, TP_LINE_WIDTH
-    DIV BL
+    MOV BL, TP_LINE_WIDTH       ; 76 columns per row (max 254/76 = 3, fits AL)
+    DIV BL                      ; AL = row offset, AH = col offset
     ADD DH, AL
     MOV DL, AH
     ADD DL, TP_MARGIN_COL
@@ -1316,7 +803,7 @@ TP_SET_CURSOR PROC
 TP_SET_CURSOR ENDP
 
 ; ----------------------------------------------------------------------------
-; TP_PUT_CELL - Write single char + attr immediately via BIOS INT 10h/02h+09h
+; TP_PUT_CELL - Write single char + color attribute via BIOS INT 10h/02h+09h
 ; IN:  DH = row (0..24), DL = col (0..79), AL = char, AH = attribute
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
@@ -1470,42 +957,3 @@ TP_DSA_CALL:
     POP ES
     RET
 TP_DRAW_STR_AT ENDP
-
-; ----------------------------------------------------------------------------
-; TP_PUT_UINT3 - Format 0..999 into TP_NUM_BUF and print via 1 INT 10h/13h
-; IN:  AX = value, DH = row, DL = col, BL = attribute
-; NOTE: Preserves all registers.
-; ----------------------------------------------------------------------------
-TP_PUT_UINT3 PROC
-    PUSH AX
-    PUSH CX
-    PUSH SI
-
-    CMP AX, 999
-    JBE TP_PU3_OK
-    MOV AX, 999
-TP_PU3_OK:
-    MOV CL, 100
-    DIV CL                      ; AL = hundreds, AH = rem
-    MOV CH, AH
-    ADD AL, '0'
-    MOV TP_NUM_BUF[0], AL
-
-    XOR AH, AH
-    MOV AL, CH
-    MOV CL, 10
-    DIV CL                      ; AL = tens, AH = ones
-    ADD AL, '0'
-    ADD AH, '0'
-    MOV TP_NUM_BUF[1], AL
-    MOV TP_NUM_BUF[2], AH
-
-    LEA SI, TP_NUM_BUF
-    MOV CX, 3
-    CALL TP_PUT_STR_N
-
-    POP SI
-    POP CX
-    POP AX
-    RET
-TP_PUT_UINT3 ENDP

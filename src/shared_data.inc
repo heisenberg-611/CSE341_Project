@@ -116,6 +116,15 @@ TP_MSG_S_EXTRA  DB 'Extra:$'
 TP_MSG_S_MISS   DB 'Miss:$'
 TP_MSG_S_TIME   DB 'Time:$'
 
+; --- Batched Refresh & Simplified UI (Faculty Feedback Updates) ---
+TP_REFRESH_STEP EQU 1        ; 1 = real-time update per keystroke (change to 5/6 to batch)
+TP_REFRESH_CNT  DB 0         ; Pending input count since last screen refresh (0..TP_REFRESH_STEP)
+TP_DISP_LEN     DW 0         ; Number of input chars currently displayed on screen
+TP_DIRTY_FROM   DW 0         ; Lowest char index modified since last screen refresh
+TP_MSG_HDR_SIM  DB 'SIGMA - TYPING SESSION$'
+TP_MSG_HELP_SIM DB '[BkSp] Correct  [Enter] Finish  [Esc] Cancel  (Real-time input)$'
+TP_MSG_INFO_SIM DB 'Timer starts on first keystroke. Stats are shown after you press [Enter].$'
+
 ; --- Feature 4 (metrics.inc) Constants, State & Strings ---
 MT_ATTR_HEADER  EQU 1FH      ; White on Blue
 MT_ATTR_BORDER  EQU 03H      ; Cyan
