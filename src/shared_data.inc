@@ -18,10 +18,10 @@ MSG_INVALID DB 0DH, 0AH, 'Invalid choice. Please try again.', 0DH, 0AH, '$'
 MSG_EXIT    DB 0DH, 0AH, 'Thank you for using SIGMA. Goodbye!', 0DH, 0AH, '$'
 
 ; --- DOS 8.3 Filenames (place in emu8086\vdrive\C\) ---
-FILE_WORDS   DB 'WORDS.TXT', 0
-FILE_QUOTES  DB 'QUOTES.TXT', 0
-FILE_HISTORY DB 'HISTORY.TXT', 0
-FILE_LEADER  DB 'LEADER.TXT', 0
+FILE_WORDS   DB 'C:\WORDS.TXT', 0
+FILE_QUOTES  DB 'C:\QUOTES.TXT', 0
+FILE_HISTORY DB 'C:\HISTORY.TXT', 0
+FILE_LEADER  DB 'C:\LEADER.TXT', 0
 
 ; --- Shared Buffers & Session Metrics ---
 TARGET_TEXT  DB 256 DUP(0)   ; Generated words or selected quote
@@ -172,3 +172,128 @@ MT_MSG_ABORTED  DB 'Note: Session was cancelled early (Esc).$'
 MT_MSG_FIXED    DB 'Corrected (Fixed)   : $'
 MT_MSG_PERFECT  DB 'Good job!!!$'
 MT_MSG_NICE     DB 'Nice effort! Avoid mistakes to reach 100% accuracy.$'
+
+; --- Feature 5 (history.inc) Constants, State & Strings ---
+HS_BUF_SIZE     EQU 512      ; Chunk size for streaming reads from HISTORY.TXT
+HS_MAX_HIST     EQU 10       ; Number of recent attempts displayed in progress graph
+HS_BAR_WIDTH    EQU 40       ; Maximum width (columns) of each WPM ASCII bar
+
+HS_ATTR_HEADER  EQU 1FH      ; White on Blue
+HS_ATTR_BORDER  EQU 03H      ; Cyan
+HS_ATTR_CYAN    EQU 0BH      ; Light Cyan
+HS_ATTR_LABEL   EQU 07H      ; Light Gray
+HS_ATTR_VALUE   EQU 0FH      ; Bright White
+HS_ATTR_GOOD    EQU 0AH      ; Light Green
+HS_ATTR_WARN    EQU 0EH      ; Yellow
+HS_ATTR_BAD     EQU 0CH      ; Light Red
+HS_ATTR_DIM     EQU 08H      ; Dark Gray
+
+HS_FILE_HDL     DW 0         ; Active DOS file handle (0 = closed)
+HS_READ_BUF     DB 512 DUP(0)
+HS_LINE_BUF     DB 16 DUP(0) ; Output buffer for appending "[\r\n]WPM,ACC\r\n"
+HS_NUM_BUF      DB 6 DUP('0')
+
+HS_STATE        DB 0         ; Parser state: 0=SOL, 1=skip, 2=WPM, 3=ACC
+HS_HAVE_WPM     DB 0         ; 1 once at least one WPM digit seen on current line
+HS_HAVE_ACC     DB 0         ; 1 once at least one ACC digit seen on current line
+HS_CUR_WPM      DW 0
+HS_CUR_ACC      DW 0
+
+HS_TOTAL_CNT    DW 0         ; Total valid attempts found in HISTORY.TXT
+HS_HIST_CNT     DW 0         ; Count stored in HS_WPM_ARR/HS_ACC_ARR (0..10)
+HS_FIRST_NUM    DW 1         ; 1-based attempt number of HS_WPM_ARR[0]
+HS_BEST_WPM     DW 0         ; All-time highest WPM (tie-break by accuracy)
+HS_BEST_ACC     DW 0         ; Accuracy of the personal-best WPM attempt
+HS_BEST_NUM     DW 0         ; 1-based attempt number of personal best
+HS_LAST_WPM     DW 0         ; Most recent attempt WPM
+HS_LAST_ACC     DW 0         ; Most recent attempt accuracy
+HS_REC_MAX_WPM  DW 0         ; Highest WPM among the recent 10 attempts (for scaling)
+HS_SCALE_MAX    DW 10        ; Safe bar-scaling denominator (min 10)
+HS_SUM_WPM_LO   DW 0         ; 32-bit running sum of WPM (low word)
+HS_SUM_WPM_HI   DW 0         ; 32-bit running sum of WPM (high word)
+HS_SUM_ACC_LO   DW 0         ; 32-bit running sum of accuracy (low word)
+HS_SUM_ACC_HI   DW 0         ; 32-bit running sum of accuracy (high word)
+HS_AVG_WPM      DW 0         ; Average WPM across all attempts
+HS_AVG_ACC      DW 0         ; Average accuracy across all attempts
+
+HS_WPM_ARR      DW 10 DUP(0) ; Recent 10 WPM values (oldest -> newest)
+HS_ACC_ARR      DW 10 DUP(0) ; Recent 10 accuracy values (oldest -> newest)
+
+HS_MSG_HDR      DB 'SIGMA - TYPING HISTORY & PROGRESS TRACKER$'
+HS_MSG_RULE     DB '============================================================================$'
+HS_MSG_THIN     DB '----------------------------------------------------------------------------$'
+HS_MSG_SEC_SUM  DB 'PERSONAL BEST & SUMMARY$'
+HS_MSG_TOTAL    DB 'Total Sessions : $'
+HS_MSG_LATEST   DB 'Latest : $'
+HS_MSG_BEST     DB 'Personal Best  : $'
+HS_MSG_AVG_WPM  DB 'Average Speed  : $'
+HS_MSG_AVG_ACC  DB 'Avg Acc: $'
+HS_MSG_SEC_GRP  DB 'PROGRESS GRAPH - WPM OVER RECENT ATTEMPTS (LAST 10)$'
+HS_MSG_NO_HIST  DB 'No typing history found yet.$'
+HS_MSG_NO_HINT  DB 'Complete a Word or Quote typing test to record your first attempt.$'
+HS_MSG_IO_ERR   DB 'Error: Could not read HISTORY.TXT.$'
+HS_MSG_SAVED    DB 0DH, 0AH, 'Session saved to HISTORY.TXT.', 0DH, 0AH, '$'
+HS_MSG_SAVE_ERR DB 0DH, 0AH, 'Warning: Could not save session to HISTORY.TXT.', 0DH, 0AH, '$'
+HS_MSG_WPM_U    DB ' WPM$'
+HS_MSG_BEST_TAG DB ' [BEST]$'
+HS_MSG_ATT_OPEN DB '  [Attempt #$'
+HS_MSG_ATT_CLS  DB ']$'
+HS_MSG_PRESS    DB 'Press any key to return to menu...$'
+HS_MSG_OPEN_P   DB ' ($'
+HS_MSG_CLOSE_P  DB '%)$'
+HS_MSG_PCT      DB '%$'
+HS_MSG_BAR_SEP  DB ' | $'
+
+; --- Feature 6 (leader.inc) Constants, State & Strings ---
+LD_BUF_SIZE     EQU 512      ; Chunk size for streaming reads from LEADER.TXT
+LD_MAX_USERS    EQU 20       ; Max user records buffered and sorted
+LD_MAX_SHOW     EQU 10       ; Top N ranked users displayed on screen
+LD_NAME_WIDTH   EQU 16       ; Max displayed characters per username
+LD_BAR_WIDTH    EQU 12       ; Width of mini score bar per row
+
+LD_ATTR_HEADER  EQU 1FH      ; White on Blue
+LD_ATTR_BORDER  EQU 03H      ; Cyan
+LD_ATTR_CYAN    EQU 0BH      ; Light Cyan
+LD_ATTR_LABEL   EQU 07H      ; Light Gray
+LD_ATTR_VALUE   EQU 0FH      ; Bright White
+LD_ATTR_GOOD    EQU 0AH      ; Light Green
+LD_ATTR_GOLD    EQU 0EH      ; Yellow (Rank #1)
+LD_ATTR_BAD     EQU 0CH      ; Light Red
+LD_ATTR_DIM     EQU 08H      ; Dark Gray
+
+LD_FILE_HDL     DW 0         ; Active DOS file handle (0 = closed)
+LD_READ_BUF     DB 512 DUP(0)
+
+LD_STATE        DB 0         ; Parser: 0=SOL, 1=skip, 2=name, 3=WPM, 4=ACC
+LD_HAVE_WPM     DB 0         ; 1 once >= 1 WPM digit seen on current line
+LD_HAVE_ACC     DB 0         ; 1 once >= 1 ACC digit seen on current line
+LD_CUR_NAME     DB 16 DUP(0) ; Username being parsed for current line
+LD_CUR_NLEN     DB 0         ; Stored length of LD_CUR_NAME (0..16)
+LD_CUR_WPM      DW 0
+LD_CUR_ACC      DW 0
+
+LD_TOTAL_CNT    DW 0         ; Total valid records seen in LEADER.TXT
+LD_CNT          DW 0         ; Stored records in arrays (0..20)
+LD_TOP_SCORE    DW 0         ; Highest combined score (for bar scaling)
+LD_SCORE_SCALE  DW 1         ; Safe bar-scaling denominator (min 1)
+
+LD_NAMES        DB 320 DUP(0); 20 slots x 16 bytes each (no STRUCT in emu8086)
+LD_NAME_LEN     DB 20 DUP(0) ; Length of each stored username (1..16)
+LD_WPM_ARR      DW 20 DUP(0) ; User WPM values (0..999)
+LD_ACC_ARR      DW 20 DUP(0) ; User accuracy values (0..100)
+LD_SCORE_ARR    DW 20 DUP(0) ; Combined score = round(WPM * ACC / 100)
+LD_ORDER        DB 20 DUP(0) ; Sorted slot indices (descending rank order)
+
+LD_MSG_HDR      DB 'SIGMA - LEADERBOARD & USER RANKINGS$'
+LD_MSG_RULE     DB '============================================================================$'
+LD_MSG_THIN     DB '----------------------------------------------------------------------------$'
+LD_MSG_FORMULA  DB 'Score = round(WPM x ACC / 100)   |   Total Players: $'
+LD_MSG_TOP_NOTE DB ' (top 20 sorted)$'
+LD_MSG_COL_HDR  DB 'RANK  USERNAME            WPM     ACCURACY   SCORE     CHART$'
+LD_MSG_NO_DATA  DB 'No leaderboard entries found yet.$'
+LD_MSG_NO_HINT  DB 'Add lines formatted as USERNAME,WPM,ACCURACY to C:\LEADER.TXT.$'
+LD_MSG_IO_ERR   DB 'Error: Could not read C:\LEADER.TXT.$'
+LD_MSG_WPM_U    DB ' WPM$'
+LD_MSG_PCT      DB '%$'
+LD_MSG_PTS_U    DB ' pts$'
+LD_MSG_PRESS    DB 'Press any key to return to menu...$'
