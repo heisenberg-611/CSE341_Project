@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-28 18:42 — Member 1 (`m1/feature-2-quotes`)
+- **Module(s):** `data/USERS.TXT`, `data/HISTORY.TXT`, `data/LEADER.TXT`
+- **Summary:** Added sample user account (`Dhrubo`) and initial session record (`6 WPM, 98% accuracy`) generated from emu8086 testing to `data/USERS.TXT`, `data/HISTORY.TXT`, and `data/LEADER.TXT`.
+- **Shared Interface Changes:** None.
+- **Tested in emu8086:** Yes
+
 ### 2026-12-28 18:41 — Member 1 (`m1/feature-2-quotes`)
 - **Module(s):** `src/metrics.inc`
 - **Summary:** Calibrated `MT_DRAW_RATING` for emu8086's 16-byte keyboard buffer and software emulation speed: switched from `LAST_ACC / 2 + min(LAST_WPM, 50)` to `(LAST_ACC * 7) / 10 + min(LAST_WPM, 15) * 2` (70% accuracy, 30% speed capped at 15 WPM) so 100% accuracy runs in emu8086 earn Advanced (5–9 WPM) or Pro Typist (10+ WPM) instead of Beginner.
