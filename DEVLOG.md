@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-28 18:41 — Member 1 (`m1/feature-2-quotes`)
+- **Module(s):** `src/metrics.inc`
+- **Summary:** Calibrated `MT_DRAW_RATING` for emu8086's 16-byte keyboard buffer and software emulation speed: switched from `LAST_ACC / 2 + min(LAST_WPM, 50)` to `(LAST_ACC * 7) / 10 + min(LAST_WPM, 15) * 2` (70% accuracy, 30% speed capped at 15 WPM) so 100% accuracy runs in emu8086 earn Advanced (5–9 WPM) or Pro Typist (10+ WPM) instead of Beginner.
+- **Shared Interface Changes:** None.
+- **Tested in emu8086:** Pending
+
 ### 2026-12-28 18:17 — Member 1 (`m1/feature-2-quotes`)
 - **Module(s):** `src/quotes.inc`, `src/shared_data.inc`, `src/main.asm`, `data/QUOTES.TXT`
 - **Summary:** Implemented Feature 2 (`LOAD_RANDOM_QUOTE` — Quote-Based Typing Challenge) using O(1) random-seek sampling: opens `C:\QUOTES.TXT` once, queries file size via DOS LSEEK (`AH=42h, AL=02h`), seeks to a random byte offset (`AH=42h, AL=00h`), reads a 384-byte chunk (`AH=3Fh`), aligns to the next line boundary (wrapping to offset 0 near EOF), skips comments/blank lines, trims trailing spaces, and copies the quote into `TARGET_TEXT` (`<= 255` chars). Avoids back-to-back repeats, supports `[R]` reroll / `[Esc]` cancel / `[Any key]` start, and expands `data/QUOTES.TXT` to 25 quotes.
