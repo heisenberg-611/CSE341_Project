@@ -7,7 +7,7 @@ description: Mandatory team sync, emu8086 modularity, and DEVLOG rules for SIGMA
 Whenever you make changes to this repository on behalf of any team member, you MUST follow all rules below:
 
 1. **Mandatory Development Log (`DEVLOG.md`)**:
-   - Every time any file under `src/` or `data/` is created, edited, or deleted, you MUST prepend a new dated entry to `DEVLOG.md` following the exact template in `DEVLOG.md`.
+   - Every time any file under `src/` or `data/` is created, edited, or deleted, you MUST prepend a new dated and timestamped (`YYYY-MM-DD HH:MM`) entry to `DEVLOG.md` following the exact template in `DEVLOG.md`.
    - Explicitly document any changes to `src/shared_data.inc` or `src/main.asm` under **Shared Interface Changes**.
 
 2. **Branch & Sync Discipline**:

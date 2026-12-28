@@ -51,7 +51,7 @@ Because emu8086 includes all `.inc` files into a single assembly unit:
 ## 5. Mandatory Development Log (`DEVLOG.md`)
 
 - **Every change to `src/` or `data/` MUST add an entry at the top of `DEVLOG.md`** using the template inside `DEVLOG.md`.
-- Entries must record: date, member name, branch, modified module(s), concise summary, any shared interface changes, and whether it was tested in emu8086.
+- Entries must record: date & time (`YYYY-MM-DD HH:MM`), member name, branch, modified module(s), concise summary, any shared interface changes, and whether it was tested in emu8086.
 
 ## 6. Automated Enforcement
 
