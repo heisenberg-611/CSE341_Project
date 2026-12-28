@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-28 — Member 2 (`m2/fix-timer-borrow`)
+- **Module(s):** `src/typing.inc`
+- **Summary:** Fixed borrow handling in `TP_CALC_ELAPSED`: `XOR DI, DI` between `SUB` and `JNS` cleared the sign flag, so centisecond/second/minute borrows never ran (e.g. a 9.20 s session was reported as 10.99 s, lowering WPM). Replaced the three occurrences with `MOV DI, 0`, which leaves flags unchanged. Small backward clock jumps now also reach the existing guard and clamp to `0` instead of `65535s`.
+- **Shared Interface Changes:** None
+- **Tested in emu8086:** Pending
+
 ### 2026-12-28 — Member 1 (`m1/fix-emu8086-include-crlf`)
 - **Module(s):** `src/main.asm`, `.gitattributes`
 - **Summary:** Moved `INCLUDE 'shared_data.inc'` in `src/main.asm` to column 1 (removed 4 leading spaces) and added `.gitattributes` to enforce Windows `CRLF` line endings on `*.asm`, `*.inc`, and `data/*.TXT` (while keeping `.githooks/*` and `*.sh` as `LF`) so emu8086 reliably parses included files across macOS and Windows.

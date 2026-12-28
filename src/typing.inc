@@ -596,7 +596,7 @@ TP_CALC_ELAPSED PROC
     XOR BX, BX
     MOV BL, TP_START_CS
     SUB AX, BX
-    XOR DI, DI                  ; DI = borrow flag
+    MOV DI, 0                   ; DI = borrow flag (MOV keeps SF; XOR would clear it)
     JNS TP_CE_CS_OK
     ADD AX, 100
     MOV DI, 1
@@ -610,7 +610,7 @@ TP_CE_CS_OK:
     MOV BL, TP_START_SEC
     SUB AX, BX
     SUB AX, DI
-    XOR DI, DI
+    MOV DI, 0                   ; MOV keeps SF for JNS
     JNS TP_CE_SEC_OK
     ADD AX, 60
     MOV DI, 1
@@ -624,7 +624,7 @@ TP_CE_SEC_OK:
     MOV BL, TP_START_MIN
     SUB AX, BX
     SUB AX, DI
-    XOR DI, DI
+    MOV DI, 0                   ; MOV keeps SF for JNS
     JNS TP_CE_MIN_OK
     ADD AX, 60
     MOV DI, 1
