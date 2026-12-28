@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-28 — Member 1 (`m1/fix-emu8086-include-crlf`)
+- **Module(s):** `src/main.asm`, `.gitattributes`
+- **Summary:** Moved `INCLUDE 'shared_data.inc'` in `src/main.asm` to column 1 (removed 4 leading spaces) and added `.gitattributes` to enforce Windows `CRLF` line endings on `*.asm`, `*.inc`, and `data/*.TXT` (while keeping `.githooks/*` and `*.sh` as `LF`) so emu8086 reliably parses included files across macOS and Windows.
+- **Shared Interface Changes:** Removed leading indentation on `INCLUDE 'shared_data.inc'` in `src/main.asm` (no variable or procedure signature changes).
+- **Tested in emu8086:** Pending
+
 ### 2026-12-27 — Member 3 (`main`, uncommitted — requested explicitly)
 - **Module(s):** `src/leader.inc`, `src/shared_data.inc`
 - **Summary:** Implemented Feature 6 (`SHOW_LEADERBOARD`). Streams `C:\LEADER.TXT` in 512-byte chunks via a byte-by-byte parser (`LD_FEED_BYTE`: handles `#` comments, blank lines, trimmed usernames truncated to 16 chars, optional spaces, malformed lines, chunk splits, and EOF without trailing newline), computes combined score `round(WPM * ACC / 100)` using 32-bit `DX:AX` (`LD_CALC_SCORE`), keeps the top 20 records even if the file has more (`LD_FIND_MIN_SLOT`), sorts descending via Bubble Sort over 1-byte index array `LD_ORDER` (tie-break: WPM, then ACC), and renders an 80x25 Top-10 leaderboard with Gold/White/Cyan top-3 highlights, color-coded accuracy, and mini 12-char score bars.

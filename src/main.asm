@@ -7,7 +7,7 @@
 .STACK 100H
 
 .DATA
-    INCLUDE 'shared_data.inc'
+INCLUDE 'shared_data.inc'
 
 .CODE
 MAIN PROC
