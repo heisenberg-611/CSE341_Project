@@ -2,14 +2,15 @@
 ; Feature 5 (Member 3): Personal Best, Typing History and Progress Tracking
 ; ============================================================================
 ; Public Entry Points (called from src/main.asm):
-;   SAVE_HISTORY           - Append LAST_WPM,LAST_ACC to HISTORY.TXT
-;   SHOW_HISTORY_AND_GRAPH - Read HISTORY.TXT, find personal best & averages,
+;   SAVE_HISTORY           - Append CUR_USER,LAST_WPM,LAST_ACC to HISTORY.TXT
+;   SHOW_HISTORY_AND_GRAPH - Read the current user's HISTORY.TXT lines, find personal best & averages,
 ;                            and render an 80x25 ASCII progress bar graph
 ;
 ; File format (data/HISTORY.TXT):
-;   # Format: WPM,ACCURACY
-;   42,95
-;   38,92
+;   # Format: USERNAME,WPM,ACCURACY
+;   Alice,42,95
+;   Bob,38,92
+; Old "WPM,ACCURACY" lines have no owner and are ignored.
 ;
 ; Rendering & emu8086 hygiene:
 ;   - Uses native BIOS INT 10h (AH=02h / 09h / 13h, AL=00h) so output is fast
@@ -23,8 +24,8 @@
 ; ============================================================================
 
 ; ----------------------------------------------------------------------------
-; SAVE_HISTORY - Safely append "LAST_WPM,LAST_ACC\r\n" to HISTORY.TXT
-; IN:  LAST_WPM, LAST_ACC, TARGET_LEN, TYPED_LEN, TP_ABORTED
+; SAVE_HISTORY - Safely append "CUR_USER,LAST_WPM,LAST_ACC\r\n" to HISTORY.TXT
+; IN:  CUR_USER, CUR_USER_LEN, LAST_WPM, LAST_ACC, TYPED_LEN, TP_ABORTED
 ; OUT: Updates HISTORY.TXT (skips cancelled or empty sessions); prints status
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
@@ -47,10 +48,15 @@ SAVE_HISTORY PROC
     JMP HS_SH_EXIT
 
 HS_SH_CHK_EMPTY:
-    ; Do not record empty/no-data sessions
-    MOV AX, TARGET_LEN
-    OR AX, TYPED_LEN
-    JNZ HS_SH_OPEN
+    ; Do not record sessions where nothing was typed
+    CMP WORD PTR TYPED_LEN, 0
+    JNE HS_SH_CHK_USER
+    JMP HS_SH_EXIT
+
+HS_SH_CHK_USER:
+    ; Every record needs an owner
+    CMP WORD PTR CUR_USER_LEN, 0
+    JNE HS_SH_OPEN
     JMP HS_SH_EXIT
 
 HS_SH_OPEN:
@@ -146,9 +152,15 @@ HS_SH_SEEK_EOF_AGAIN:
     JMP HS_SH_CLOSE_FAIL
 
 HS_SH_FORMAT_LINE:
-    ; Format "WPM,ACC\r\n" starting at HS_LINE_BUF[SI]
+    ; Format "USERNAME,WPM,ACC\r\n" starting at HS_LINE_BUF[SI]
     LEA DI, HS_LINE_BUF
     ADD DI, SI
+
+    LEA SI, CUR_USER
+    MOV CX, CUR_USER_LEN
+    REP MOVSB
+    MOV AL, ','
+    STOSB
 
     MOV AX, LAST_WPM
     CMP AX, 999
@@ -433,6 +445,7 @@ HS_RESET_STATS PROC
     MOV BYTE PTR HS_STATE, 0
     MOV BYTE PTR HS_HAVE_WPM, 0
     MOV BYTE PTR HS_HAVE_ACC, 0
+    MOV WORD PTR HS_CUR_NLEN, 0
     MOV WORD PTR HS_CUR_WPM, 0
     MOV WORD PTR HS_CUR_ACC, 0
 
@@ -472,7 +485,8 @@ HS_RESET_STATS PROC
 HS_RESET_STATS ENDP
 
 ; ----------------------------------------------------------------------------
-; HS_FEED_BYTE - Streaming state-machine parser for "WPM,ACC" lines
+; HS_FEED_BYTE - Streaming state-machine parser for "USERNAME,WPM,ACC" lines
+;                (only lines that belong to CUR_USER are counted)
 ; IN:  AL = next byte from HISTORY.TXT
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
@@ -481,6 +495,8 @@ HS_FEED_BYTE PROC
     PUSH BX
     PUSH CX
     PUSH DX
+    PUSH SI
+    PUSH DI
 
     MOV BL, HS_STATE
     CMP BL, 0
@@ -489,6 +505,8 @@ HS_FEED_BYTE PROC
     JE HS_FB_S1
     CMP BL, 2
     JE HS_FB_S2
+    CMP BL, 4
+    JE HS_FB_S4
     JMP HS_FB_S3
 
 ; --- State 0: Start of line ---
@@ -504,18 +522,42 @@ HS_FB_S0:
     CMP AL, 0AH                 ; LF
     JE HS_FB_DONE
 
-    CMP AL, '0'
-    JB HS_FB_SET_SKIP
-    CMP AL, '9'
-    JA HS_FB_SET_SKIP
+    CMP AL, ','                 ; Empty username -> skip malformed line
+    JE HS_FB_SET_SKIP
 
-    ; First digit of WPM
-    SUB AL, '0'
-    XOR AH, AH
-    MOV HS_CUR_WPM, AX
+    ; First character of username
+    MOV HS_CUR_NAME[0], AL
+    MOV WORD PTR HS_CUR_NLEN, 1
+    MOV WORD PTR HS_CUR_WPM, 0
     MOV WORD PTR HS_CUR_ACC, 0
-    MOV BYTE PTR HS_HAVE_WPM, 1
+    MOV BYTE PTR HS_HAVE_WPM, 0
     MOV BYTE PTR HS_HAVE_ACC, 0
+    MOV BYTE PTR HS_STATE, 4
+    JMP HS_FB_DONE
+
+; --- State 4: Collecting username until comma ---
+HS_FB_S4:
+    CMP AL, ','
+    JE HS_FB_NAME_END
+    CMP AL, 0DH
+    JE HS_FB_RESET
+    CMP AL, 0AH
+    JE HS_FB_RESET
+    MOV BX, HS_CUR_NLEN
+    CMP BX, 16                  ; Longer than any valid username -> skip
+    JAE HS_FB_SET_SKIP
+    MOV HS_CUR_NAME[BX], AL
+    INC WORD PTR HS_CUR_NLEN
+    JMP HS_FB_DONE
+
+HS_FB_NAME_END:
+    ; Skip the line unless it belongs to the logged-in user
+    LEA SI, HS_CUR_NAME
+    MOV CX, HS_CUR_NLEN
+    LEA DI, CUR_USER
+    MOV DX, CUR_USER_LEN
+    CALL AU_NAMES_EQUAL         ; OUT: ZF = 1 if equal
+    JNE HS_FB_SET_SKIP
     MOV BYTE PTR HS_STATE, 2
     JMP HS_FB_DONE
 
@@ -562,9 +604,13 @@ HS_FB_WPM_CAP:
     MOV AX, 999
 HS_FB_WPM_SET:
     MOV HS_CUR_WPM, AX
+    MOV BYTE PTR HS_HAVE_WPM, 1
     JMP HS_FB_DONE
 
 HS_FB_TO_ACC:
+    ; Require at least one WPM digit before advancing to ACC
+    CMP BYTE PTR HS_HAVE_WPM, 1
+    JNE HS_FB_SET_SKIP
     MOV BYTE PTR HS_STATE, 3
     JMP HS_FB_DONE
 
@@ -624,6 +670,8 @@ HS_FB_RESET:
     MOV BYTE PTR HS_HAVE_ACC, 0
 
 HS_FB_DONE:
+    POP DI
+    POP SI
     POP DX
     POP CX
     POP BX
@@ -752,6 +800,23 @@ HS_DRAW_SCREEN PROC
     LEA SI, HS_MSG_RULE
     CALL HS_DRAW_STR_AT
 
+    ; Whose history this is (row 3)
+    MOV DH, 3
+    MOV DL, 4
+    MOV AH, HS_ATTR_VALUE
+    LEA SI, HS_MSG_USER
+    CALL HS_DRAW_STR_AT_ADV
+    MOV CX, CUR_USER_LEN
+    JCXZ HS_DS_STATUS
+    LEA SI, CUR_USER
+HS_DS_USER_LOOP:
+    MOV AL, [SI]
+    CALL HS_PUT_CELL            ; AH = attribute (still HS_ATTR_VALUE)
+    INC DL
+    INC SI
+    LOOP HS_DS_USER_LOOP
+
+HS_DS_STATUS:
     ; Handle empty history / I/O error states cleanly
     CMP BX, 2
     JE HS_DS_IO_ERR

@@ -1,7 +1,9 @@
 ; ============================================================================
 ; Feature 6 (Member 3): Leaderboard and User Ranking System
 ; ============================================================================
-; Public Entry Point (called from src/main.asm):
+; Public Entry Points (called from src/main.asm):
+;   UPDATE_LEADERBOARD - After a session, append CUR_USER,LAST_WPM,LAST_ACC to
+;                      C:\LEADER.TXT if it beats that user's best score.
 ;   SHOW_LEADERBOARD - Read user records from C:\LEADER.TXT, compute combined
 ;                      speed-and-accuracy score, sort descending (Bubble Sort
 ;                      over index array LD_ORDER), and display the Top 10.
@@ -10,6 +12,8 @@
 ;   # Format: USERNAME,WPM,ACCURACY
 ;   Alice,62,97
 ;   Bob,55,90
+;
+; A user may have several lines (one per new best); only the best one is ranked.
 ;
 ; Combined score formula (no floating point):
 ;   SCORE = round((WPM * ACC) / 100)   using 32-bit DX:AX intermediate
@@ -61,6 +65,163 @@ LD_SL_DRAW:
     POP AX
     RET
 SHOW_LEADERBOARD ENDP
+
+; ----------------------------------------------------------------------------
+; UPDATE_LEADERBOARD - Record the finished session if it is the user's best
+; IN:  CUR_USER, CUR_USER_LEN, LAST_WPM, LAST_ACC, TYPED_LEN, TP_ABORTED
+; OUT: Appends to C:\LEADER.TXT on a new best score; prints status
+; NOTE: Preserves all registers.
+; ----------------------------------------------------------------------------
+UPDATE_LEADERBOARD PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+    PUSH SI
+    PUSH DI
+    PUSH ES
+
+    ; Skip cancelled sessions, empty sessions, and missing users
+    CMP BYTE PTR TP_ABORTED, 1
+    JE LD_UL_SKIP
+    CMP WORD PTR TYPED_LEN, 0
+    JE LD_UL_SKIP
+    CMP WORD PTR CUR_USER_LEN, 0
+    JE LD_UL_SKIP
+
+    CALL LD_LOAD_LEADER         ; OUT: AX = 0 OK, 1 missing/empty, 2 I/O error
+    CMP AX, 2
+    JNE LD_UL_SCORE
+    JMP LD_UL_FAIL
+LD_UL_SKIP:
+    JMP LD_UL_EXIT
+
+LD_UL_SCORE:
+    MOV AX, LAST_WPM            ; Already clamped to 0..999 by metrics.inc
+    MOV BX, LAST_ACC            ; Already clamped to 0..100 by metrics.inc
+    MOV LD_CUR_WPM, AX
+    MOV LD_CUR_ACC, BX
+    CALL LD_CALC_SCORE
+    MOV DX, AX                  ; DX = this session's score
+    TEST DX, DX
+    JZ LD_UL_SKIP               ; A zero score is not worth ranking
+
+    ; Compare with the user's best score so far, if any
+    LEA SI, CUR_USER
+    MOV CX, CUR_USER_LEN
+    CALL LD_FIND_NAME           ; OUT: CF = 0 -> BX = slot
+    JC LD_UL_BUILD
+    CALL LD_CMP_SLOT
+    JBE LD_UL_SKIP              ; Not better -> leave the file alone
+
+LD_UL_BUILD:
+    ; Build "USERNAME,WPM,ACC\r\n" in LD_LINE_BUF
+    MOV AX, DS
+    MOV ES, AX
+    CLD
+    LEA DI, LD_LINE_BUF
+    REP MOVSB                   ; SI -> CUR_USER, CX = CUR_USER_LEN
+    MOV AL, ','
+    STOSB
+    MOV AX, LD_CUR_WPM
+    CALL HS_FMT_UINT_BUF        ; Writes digits at ES:DI, advances DI
+    MOV AL, ','
+    STOSB
+    MOV AX, LD_CUR_ACC
+    CALL HS_FMT_UINT_BUF
+    MOV AL, 0DH
+    STOSB
+    MOV AL, 0AH
+    STOSB
+
+    LEA SI, LD_LINE_BUF
+    MOV CX, DI
+    SUB CX, SI                  ; CX = line length
+    LEA DX, FILE_LEADER
+    CALL AU_APPEND_LINE
+    JC LD_UL_FAIL
+    LEA DX, LD_MSG_NEW_BEST
+    JMP LD_UL_PRINT
+
+LD_UL_FAIL:
+    LEA DX, LD_MSG_SAVE_ERR
+LD_UL_PRINT:
+    MOV AH, 09H
+    INT 21H
+
+LD_UL_EXIT:
+    POP ES
+    POP DI
+    POP SI
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+UPDATE_LEADERBOARD ENDP
+
+; ----------------------------------------------------------------------------
+; LD_FIND_NAME - Find a username among the stored slots (ignores case)
+; IN:  SI -> name, CX = length
+; OUT: CF = 0 and BX = slot index if found; CF = 1 and BX = 0FFFFh if not
+; NOTE: Preserves AX, CX, DX, SI, DI.
+; ----------------------------------------------------------------------------
+LD_FIND_NAME PROC
+    PUSH DX
+    PUSH DI
+
+    XOR BX, BX
+    LEA DI, LD_NAMES            ; DI -> name of slot BX
+LD_FN_LOOP:
+    CMP BX, LD_CNT
+    JAE LD_FN_NONE
+    XOR DH, DH
+    MOV DL, LD_NAME_LEN[BX]
+    CALL AU_NAMES_EQUAL         ; OUT: ZF = 1 if equal
+    JE LD_FN_FOUND
+    INC BX
+    ADD DI, LD_NAME_WIDTH
+    JMP LD_FN_LOOP
+
+LD_FN_FOUND:
+    CLC
+    JMP LD_FN_DONE
+LD_FN_NONE:
+    MOV BX, 0FFFFH
+    STC
+
+LD_FN_DONE:
+    POP DI                      ; POP does not change CF
+    POP DX
+    RET
+LD_FIND_NAME ENDP
+
+; ----------------------------------------------------------------------------
+; LD_CMP_SLOT - Compare the current record with stored slot BX
+;               (score first, then WPM, then accuracy)
+; IN:  DX = score, LD_CUR_WPM, LD_CUR_ACC, BX = slot index
+; OUT: Flags as after CMP current, stored (JA = current record is better)
+; NOTE: Preserves all registers.
+; ----------------------------------------------------------------------------
+LD_CMP_SLOT PROC
+    PUSH AX
+    PUSH DI
+
+    MOV DI, BX
+    SHL DI, 1
+    CMP DX, LD_SCORE_ARR[DI]
+    JNE LD_CS2_DONE
+    MOV AX, LD_CUR_WPM
+    CMP AX, LD_WPM_ARR[DI]
+    JNE LD_CS2_DONE
+    MOV AX, LD_CUR_ACC
+    CMP AX, LD_ACC_ARR[DI]
+
+LD_CS2_DONE:
+    POP DI                      ; POP does not change flags
+    POP AX
+    RET
+LD_CMP_SLOT ENDP
 
 ; ----------------------------------------------------------------------------
 ; LD_LOAD_LEADER - Stream & parse C:\LEADER.TXT into parallel arrays
@@ -422,6 +583,7 @@ LD_FEED_BYTE ENDP
 
 ; ----------------------------------------------------------------------------
 ; LD_COMMIT_REC - Trim name, compute combined score, and store up to 20 users
+;                 (one slot per user, holding that user's best record)
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
 LD_COMMIT_REC PROC
@@ -451,18 +613,26 @@ LD_CR_TRIM_DEC:
 LD_CR_TRIM_DONE:
     MOV LD_CUR_NLEN, CL
 
-    ; Count every valid record even beyond the 20-slot sort buffer
-    CMP WORD PTR LD_TOTAL_CNT, 0FFFFH
-    JAE LD_CR_CHK_SLOT
-    INC WORD PTR LD_TOTAL_CNT
-
-LD_CR_CHK_SLOT:
     ; Compute combined score = round(WPM * ACC / 100) via 32-bit DX:AX
     MOV AX, LD_CUR_WPM
     MOV BX, LD_CUR_ACC
     CALL LD_CALC_SCORE          ; OUT: AX = score (0..999)
     MOV DX, AX                  ; Save score in DX
 
+    ; User already has a slot -> keep only their better record
+    LEA SI, LD_CUR_NAME
+    CALL LD_FIND_NAME           ; IN: CX = name length; OUT: BX = slot if CF = 0
+    JC LD_CR_NEW_USER
+    CALL LD_CMP_SLOT
+    JA LD_CR_USE_SLOT
+    JMP LD_CR_EXIT
+
+LD_CR_NEW_USER:
+    CMP WORD PTR LD_TOTAL_CNT, 0FFFFH
+    JAE LD_CR_CHK_SLOT
+    INC WORD PTR LD_TOTAL_CNT
+
+LD_CR_CHK_SLOT:
     ; Store if slot available (LD_CNT < 20)
     MOV SI, LD_CNT
     CMP SI, LD_MAX_USERS
@@ -471,18 +641,7 @@ LD_CR_CHK_SLOT:
     ; Buffer full (20): replace current lowest-score slot if new score is higher
     ; (so a high scorer at line 25 of LEADER.TXT is never dropped!).
     CALL LD_FIND_MIN_SLOT       ; OUT: BX = slot index (0..19) of lowest record
-    MOV AX, BX
-    SHL AX, 1
-    MOV DI, AX
-    CMP DX, LD_SCORE_ARR[DI]
-    JA LD_CR_USE_SLOT
-    JB LD_CR_EXIT
-    MOV AX, LD_CUR_WPM
-    CMP AX, LD_WPM_ARR[DI]
-    JA LD_CR_USE_SLOT
-    JB LD_CR_EXIT
-    MOV AX, LD_CUR_ACC
-    CMP AX, LD_ACC_ARR[DI]
+    CALL LD_CMP_SLOT
     JBE LD_CR_EXIT
 
 LD_CR_USE_SLOT:
@@ -792,7 +951,7 @@ LD_DS_TABLE:
     MOV AH, LD_ATTR_LABEL
     LEA SI, LD_MSG_FORMULA
     CALL LD_DRAW_STR_AT_ADV
-    MOV AX, LD_TOTAL_CNT
+    MOV AX, LD_CNT
     MOV BL, LD_ATTR_VALUE
     CALL LD_PRINT_UINT
     CMP WORD PTR LD_TOTAL_CNT, LD_MAX_USERS
@@ -816,6 +975,19 @@ LD_DS_COL_HDR:
     LEA SI, LD_MSG_THIN
     CALL LD_DRAW_STR_AT
 
+    ; Remember the current user's slot so their row can be marked with '>'
+    LEA SI, CUR_USER
+    MOV CX, CUR_USER_LEN
+    CALL LD_FIND_NAME           ; OUT: BX = slot, or 0FFFFh if not ranked
+    MOV LD_ME_SLOT, BX
+    JC LD_DS_ROWS
+    MOV DH, 18
+    MOV DL, 4
+    MOV AH, LD_ATTR_GOOD
+    LEA SI, LD_MSG_ME
+    CALL LD_DRAW_STR_AT
+
+LD_DS_ROWS:
     ; Display up to LD_MAX_SHOW (10) ranked users on rows 8..17
     MOV CX, LD_CNT
     CMP CX, LD_MAX_SHOW
@@ -901,6 +1073,15 @@ LD_DR_CLR_SET:
     MOV BL, LD_ORDER[SI]
     MOV DI, BX
     SHL DI, 1
+
+    ; Mark the logged-in user's row with '>' at col 8
+    CMP BX, LD_ME_SLOT
+    JNE LD_DR_NAME
+    MOV DL, 8
+    MOV AL, '>'
+    MOV AH, LD_ATTR_GOOD
+    CALL LD_PUT_CELL
+LD_DR_NAME:
 
     ; Username at col 10 (up to 16 chars, highlighted with CH)
     MOV DL, 10

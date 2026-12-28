@@ -12,6 +12,8 @@ This project is divided among **3 team members**, with **2 features per member**
 | **Member 2** *(Tasnim Ramjan / 24141016)* | `src/typing.inc`<br>`src/metrics.inc` | **3. Real-Time Typing & Error Detection** — Compares typed input against target text, detecting incorrect, missing, and extra characters with live feedback.<br>**4. Typing Performance Measurement & Analysis** — Computes WPM, accuracy %, correct/incorrect character counts, and completion time. |
 | **Member 3** *(Afri Anjum Tutul / 24101416)* | `src/history.inc`<br>`src/leader.inc` | **5. Personal Best, Typing History & Progress Tracking** — Saves past attempts to `HISTORY.TXT`, tracks personal bests, and renders a text-based progress graph.<br>**6. Leaderboard & User Ranking System** — Ranks users in descending order by a combined speed-and-accuracy score stored in `LEADER.TXT`. |
 
+**Shared feature — User accounts** (`src/auth.inc`): sign up, log in and log out. History and personal bests are kept per user, and the leaderboard ranks each user's best score. Passwords are stored in `USERS.TXT` as a simple hash, which is not strong security, so don't reuse a real password.
+
 ## Project Structure
 
 ```text
@@ -22,6 +24,7 @@ CSE341_Project/
 ├── src/
 │   ├── main.asm            # Main entry point & menu loop
 │   ├── shared_data.inc     # Shared data segment definitions & buffers
+│   ├── auth.inc            # Shared: Sign up, log in & log out
 │   ├── word_gen.inc        # Feature 1: Random words & test modes
 │   ├── quotes.inc          # Feature 2: Quote-based typing challenge
 │   ├── typing.inc          # Feature 3: Real-time typing & error detection
@@ -31,13 +34,14 @@ CSE341_Project/
 └── data/
     ├── WORDS.TXT           # Predefined word bank (DOS 8.3 filename)
     ├── QUOTES.TXT          # Predefined quotes (DOS 8.3 filename)
+    ├── USERS.TXT           # User accounts (username + password hash)
     ├── HISTORY.TXT         # Stored typing session history
     └── LEADER.TXT          # Stored leaderboard scores
 ```
 
 ## Running in emu8086
 
-1. Copy the files from `data/` (`WORDS.TXT`, `QUOTES.TXT`, `HISTORY.TXT`, `LEADER.TXT`) into your emu8086 virtual C drive directory (typically `C:\emu8086\vdrive\C\`).
+1. Copy the files from `data/` (`WORDS.TXT`, `QUOTES.TXT`, `USERS.TXT`, `HISTORY.TXT`, `LEADER.TXT`) into your emu8086 virtual C drive directory (typically `C:\emu8086\vdrive\C\`).
 2. Open `src/main.asm` in **emu8086**.
 3. Click **Emulate** (or **Compile**) and run the program.
 

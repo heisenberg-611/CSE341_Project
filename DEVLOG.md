@@ -17,6 +17,18 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-28 — Member 2 (`shared/user-accounts`)
+- **Module(s):** `src/metrics.inc`, `src/shared_data.inc`
+- **Summary:** `Performance Rating` now uses accuracy and speed instead of speed alone, which gave `Keep Practicing` to every session under 20 WPM. Points = `LAST_ACC / 2 + min(LAST_WPM, 50)`: 90+ Pro Typist, 75+ Advanced, 60+ Intermediate, 40+ Beginner, otherwise Keep Practicing.
+- **Shared Interface Changes:** `MT_MSG_R_FAST` text changed from `Fast` to `Advanced`.
+- **Tested in emu8086:** Pending
+
+### 2026-12-28 — Shared Feature (`shared/user-accounts`)
+- **Module(s):** `src/auth.inc` (new), `src/history.inc`, `src/leader.inc`, `src/main.asm`, `src/shared_data.inc`, `data/USERS.TXT` (new), `data/HISTORY.TXT`
+- **Summary:** Added user sign up, log in and log out, required before the main menu. Passwords are masked while typing and stored as a 32-bit FNV-1a hash salted with the username (not strong cryptography). History is now per user: `HISTORY.TXT` lines are `USERNAME,WPM,ACCURACY`, and personal best, averages and the graph only count the logged-in user (old `WPM,ACCURACY` lines are ignored). The leaderboard is now filled automatically: a session that beats the user's best score is appended to `LEADER.TXT`, each user is ranked once by their best record, and the logged-in user's row is marked with `>`. Sessions where nothing was typed are no longer saved.
+- **Shared Interface Changes:** `src/main.asm`: login gate before the menu, `5. Log Out`, Exit moved to `6`, calls to `AUTH_MENU`, `LOGOUT_USER`, `PRINT_CUR_USER` and `UPDATE_LEADERBOARD`, and `INCLUDE 'auth.inc'`. `src/shared_data.inc`: added `CUR_USER`, `CUR_USER_LEN`, `FILE_USERS`, `AU_*` data, `HS_CUR_NAME`, `HS_CUR_NLEN`, `HS_MSG_USER`, `LD_ME_SLOT`, `LD_LINE_BUF` and `LD_MSG_*` strings; `HS_LINE_BUF` grew from 16 to 32 bytes. Shared helpers: `AU_NAMES_EQUAL`, `AU_APPEND_LINE`; `leader.inc` now also uses `HS_FMT_UINT_BUF`.
+- **Tested in emu8086:** Pending
+
 ### 2026-12-28 — Member 2 (`m2/fix-timer-borrow`)
 - **Module(s):** `src/typing.inc`
 - **Summary:** Fixed borrow handling in `TP_CALC_ELAPSED`: `XOR DI, DI` between `SUB` and `JNS` cleared the sign flag, so centisecond/second/minute borrows never ran (e.g. a 9.20 s session was reported as 10.99 s, lowering WPM). Replaced the three occurrences with `MOV DI, 0`, which leaves flags unchanged. Small backward clock jumps now also reach the existing guard and clamp to `0` instead of `65535s`.

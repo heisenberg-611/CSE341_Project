@@ -18,10 +18,11 @@ Whenever you make changes to this repository on behalf of any team member, you M
    - Member 1: `src/word_gen.inc` (`WG_` prefix), `src/quotes.inc` (`QT_` prefix), `data/WORDS.TXT`, `data/QUOTES.TXT`
    - Member 2: `src/typing.inc` (`TP_` prefix), `src/metrics.inc` (`MT_` prefix)
    - Member 3: `src/history.inc` (`HS_` prefix), `src/leader.inc` (`LD_` prefix), `data/HISTORY.TXT`, `data/LEADER.TXT`
+   - Shared: `src/auth.inc` (`AU_` prefix), `data/USERS.TXT`
    - Do not modify another member's `.inc` module unless explicitly asked. Keep edits to `src/main.asm` and `src/shared_data.inc` minimal and additive.
 
 4. **emu8086 Assembly Standards**:
-   - Prefix every internal label and helper `PROC` with the module's two-letter prefix (`WG_`, `QT_`, `TP_`, `MT_`, `HS_`, `LD_`) to prevent label collisions across `INCLUDE` files.
+   - Prefix every internal label and helper `PROC` with the module's two-letter prefix (`WG_`, `QT_`, `TP_`, `MT_`, `HS_`, `LD_`, `AU_`) to prevent label collisions across `INCLUDE` files.
    - Do not place `.DATA` / `.CODE` segment switches inside `src/*.inc` code modules; put all data variables and strings in `src/shared_data.inc`.
    - Preserve modified registers (`PUSH`/`POP`) inside every `PROC` unless explicitly documented as a return register.
    - Keep all files in `data/` strictly DOS 8.3 compliant (uppercase, `<= 8` char name, `<= 3` char extension).

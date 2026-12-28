@@ -11,8 +11,9 @@ MSG_MENU    DB 0DH, 0AH, '1. Word Typing Test (Word Count / Timed)'
             DB 0DH, 0AH, '2. Quote-Based Typing Challenge'
             DB 0DH, 0AH, '3. Personal Best, History & Progress Graph'
             DB 0DH, 0AH, '4. Leaderboard & User Rankings'
-            DB 0DH, 0AH, '5. Exit'
-            DB 0DH, 0AH, 'Select an option (1-5): $'
+            DB 0DH, 0AH, '5. Log Out'
+            DB 0DH, 0AH, '6. Exit'
+            DB 0DH, 0AH, 'Select an option (1-6): $'
 
 MSG_INVALID DB 0DH, 0AH, 'Invalid choice. Please try again.', 0DH, 0AH, '$'
 MSG_EXIT    DB 0DH, 0AH, 'Thank you for using SIGMA. Goodbye!', 0DH, 0AH, '$'
@@ -22,6 +23,58 @@ FILE_WORDS   DB 'C:\WORDS.TXT', 0
 FILE_QUOTES  DB 'C:\QUOTES.TXT', 0
 FILE_HISTORY DB 'C:\HISTORY.TXT', 0
 FILE_LEADER  DB 'C:\LEADER.TXT', 0
+FILE_USERS   DB 'C:\USERS.TXT', 0
+
+; --- Current User (set by auth.inc; read by history.inc and leader.inc) ---
+CUR_USER     DB 16 DUP(0)    ; Logged-in username (letters, digits, underscore)
+CUR_USER_LEN DW 0            ; Length of CUR_USER (0 = nobody logged in)
+
+; --- User Accounts (auth.inc) Constants, State & Strings ---
+AU_NAME_MIN     EQU 3
+AU_NAME_MAX     EQU 16       ; Must match the size of CUR_USER
+AU_PASS_MIN     EQU 4
+AU_PASS_MAX     EQU 16
+AU_LINE_MAX     EQU 32       ; Longest valid line is 16 + 1 + 8 = 25 characters
+AU_BUF_SIZE     EQU 256
+
+AU_NAME_BUF     DB 16 DUP(0) ; Username being entered
+AU_NAME_LEN     DW 0
+AU_PASS_BUF     DB 16 DUP(0) ; Password being entered (wiped after use)
+AU_PASS_LEN     DW 0
+AU_CONF_BUF     DB 16 DUP(0) ; Password confirmation (wiped after use)
+AU_HASH_STR     DB 8 DUP('0'); Hash of the entered password (hex)
+AU_FOUND_HASH   DB 8 DUP('0'); Hash stored in USERS.TXT (hex)
+AU_FOUND        DB 0         ; 1 once the username was found in USERS.TXT
+AU_TAIL         DB 0         ; Last byte of the file being appended to
+AU_FILE_HDL     DW 0
+AU_LINE_LEN     DW 0
+AU_LINE_BUF     DB 32 DUP(0)
+AU_READ_BUF     DB 256 DUP(0)
+
+AU_CRLF_STR     DB 0DH, 0AH, '$'
+AU_MSG_MENU     DB 0DH, 0AH, '1. Log In'
+                DB 0DH, 0AH, '2. Sign Up'
+                DB 0DH, 0AH, '3. Exit'
+                DB 0DH, 0AH, 'Select an option (1-3): $'
+AU_MSG_LOGIN_HDR  DB 0DH, 0AH, 0DH, 0AH, '--- LOG IN ---  [Enter] Confirm  [Esc] Cancel$'
+AU_MSG_SIGNUP_HDR DB 0DH, 0AH, 0DH, 0AH, '--- SIGN UP ---  [Enter] Confirm  [Esc] Cancel'
+                DB 0DH, 0AH, 'Username: 3-16 letters, digits or _ (start with a letter)'
+                DB 0DH, 0AH, 'Password: 4-16 characters, no spaces$'
+AU_MSG_NAME     DB 0DH, 0AH, 'Username: $'
+AU_MSG_PASS     DB 0DH, 0AH, 'Password: $'
+AU_MSG_NEW_PASS DB 0DH, 0AH, 'New password: $'
+AU_MSG_CONFIRM  DB 0DH, 0AH, 'Confirm password: $'
+AU_MSG_AS       DB 0DH, 0AH, 'Logged in as: $'
+AU_MSG_LOGIN_OK DB 0DH, 0AH, 'Login successful.', 0DH, 0AH, '$'
+AU_MSG_SIGNUP_OK DB 0DH, 0AH, 'Account created. You are now logged in.', 0DH, 0AH, '$'
+AU_MSG_LOGOUT   DB 'You have been logged out.', 0DH, 0AH, '$'
+AU_MSG_CANCEL   DB 0DH, 0AH, 'Cancelled.', 0DH, 0AH, '$'
+AU_MSG_BAD_LOGIN DB 0DH, 0AH, 'Incorrect username or password.', 0DH, 0AH, '$'
+AU_MSG_BAD_NAME DB 0DH, 0AH, 'Invalid username: use 3-16 characters and start with a letter.', 0DH, 0AH, '$'
+AU_MSG_TAKEN    DB 0DH, 0AH, 'That username is already taken.', 0DH, 0AH, '$'
+AU_MSG_SHORT_PASS DB 0DH, 0AH, 'Password must be at least 4 characters.', 0DH, 0AH, '$'
+AU_MSG_MISMATCH DB 0DH, 0AH, 'Passwords do not match.', 0DH, 0AH, '$'
+AU_MSG_IO_ERR   DB 0DH, 0AH, 'Error: Could not access C:\USERS.TXT.', 0DH, 0AH, '$'
 
 ; --- Shared Buffers & Session Metrics ---
 TARGET_TEXT  DB 256 DUP(0)   ; Generated words or selected quote
@@ -164,7 +217,7 @@ MT_MSG_TIP_ACC  DB 'Tip: Focus on accuracy first to build lasting speed!$'
 MT_MSG_TIP_FAST DB 'Great job! Keep practicing to maintain consistency.$'
 MT_MSG_PRESS    DB 'Press any key to continue...$'
 MT_MSG_R_PRO    DB 'Pro Typist$'
-MT_MSG_R_FAST   DB 'Fast$'
+MT_MSG_R_FAST   DB 'Advanced$'
 MT_MSG_R_INT    DB 'Intermediate$'
 MT_MSG_R_BEG    DB 'Beginner$'
 MT_MSG_R_PRAC   DB 'Keep Practicing$'
@@ -190,16 +243,18 @@ HS_ATTR_DIM     EQU 08H      ; Dark Gray
 
 HS_FILE_HDL     DW 0         ; Active DOS file handle (0 = closed)
 HS_READ_BUF     DB 512 DUP(0)
-HS_LINE_BUF     DB 16 DUP(0) ; Output buffer for appending "[\r\n]WPM,ACC\r\n"
+HS_LINE_BUF     DB 32 DUP(0) ; Output buffer for "[\r\n]USERNAME,WPM,ACC\r\n" (max 28)
 HS_NUM_BUF      DB 6 DUP('0')
 
-HS_STATE        DB 0         ; Parser state: 0=SOL, 1=skip, 2=WPM, 3=ACC
+HS_STATE        DB 0         ; Parser state: 0=SOL, 1=skip, 2=WPM, 3=ACC, 4=name
+HS_CUR_NAME     DB 16 DUP(0) ; Username on the line being parsed
+HS_CUR_NLEN     DW 0         ; Length of HS_CUR_NAME (0..16)
 HS_HAVE_WPM     DB 0         ; 1 once at least one WPM digit seen on current line
 HS_HAVE_ACC     DB 0         ; 1 once at least one ACC digit seen on current line
 HS_CUR_WPM      DW 0
 HS_CUR_ACC      DW 0
 
-HS_TOTAL_CNT    DW 0         ; Total valid attempts found in HISTORY.TXT
+HS_TOTAL_CNT    DW 0         ; Current user's valid attempts found in HISTORY.TXT
 HS_HIST_CNT     DW 0         ; Count stored in HS_WPM_ARR/HS_ACC_ARR (0..10)
 HS_FIRST_NUM    DW 1         ; 1-based attempt number of HS_WPM_ARR[0]
 HS_BEST_WPM     DW 0         ; All-time highest WPM (tie-break by accuracy)
@@ -222,6 +277,7 @@ HS_ACC_ARR      DW 10 DUP(0) ; Recent 10 accuracy values (oldest -> newest)
 HS_MSG_HDR      DB 'SIGMA - TYPING HISTORY & PROGRESS TRACKER$'
 HS_MSG_RULE     DB '============================================================================$'
 HS_MSG_THIN     DB '----------------------------------------------------------------------------$'
+HS_MSG_USER     DB 'User: $'
 HS_MSG_SEC_SUM  DB 'PERSONAL BEST & SUMMARY$'
 HS_MSG_TOTAL    DB 'Total Sessions : $'
 HS_MSG_LATEST   DB 'Latest : $'
@@ -272,10 +328,13 @@ LD_CUR_NLEN     DB 0         ; Stored length of LD_CUR_NAME (0..16)
 LD_CUR_WPM      DW 0
 LD_CUR_ACC      DW 0
 
-LD_TOTAL_CNT    DW 0         ; Total valid records seen in LEADER.TXT
+LD_TOTAL_CNT    DW 0         ; Times a new name was added (> 20 means the list overflowed)
 LD_CNT          DW 0         ; Stored records in arrays (0..20)
 LD_TOP_SCORE    DW 0         ; Highest combined score (for bar scaling)
 LD_SCORE_SCALE  DW 1         ; Safe bar-scaling denominator (min 1)
+
+LD_ME_SLOT      DW 0FFFFH    ; Current user's slot (0FFFFh = not ranked)
+LD_LINE_BUF     DB 32 DUP(0) ; Output buffer for "USERNAME,WPM,ACC\r\n" (max 26)
 
 LD_NAMES        DB 320 DUP(0); 20 slots x 16 bytes each (no STRUCT in emu8086)
 LD_NAME_LEN     DB 20 DUP(0) ; Length of each stored username (1..16)
@@ -287,11 +346,14 @@ LD_ORDER        DB 20 DUP(0) ; Sorted slot indices (descending rank order)
 LD_MSG_HDR      DB 'SIGMA - LEADERBOARD & USER RANKINGS$'
 LD_MSG_RULE     DB '============================================================================$'
 LD_MSG_THIN     DB '----------------------------------------------------------------------------$'
-LD_MSG_FORMULA  DB 'Score = round(WPM x ACC / 100)   |   Total Players: $'
-LD_MSG_TOP_NOTE DB ' (top 20 sorted)$'
+LD_MSG_FORMULA  DB 'Score = round(WPM x ACC / 100)   |   Players Ranked: $'
+LD_MSG_TOP_NOTE DB ' (top 20)$'
 LD_MSG_COL_HDR  DB 'RANK  USERNAME            WPM     ACCURACY   SCORE     CHART$'
 LD_MSG_NO_DATA  DB 'No leaderboard entries found yet.$'
-LD_MSG_NO_HINT  DB 'Add lines formatted as USERNAME,WPM,ACCURACY to C:\LEADER.TXT.$'
+LD_MSG_NO_HINT  DB 'Complete a typing test to get on the leaderboard.$'
+LD_MSG_ME       DB '> marks your rank$'
+LD_MSG_NEW_BEST DB 'New best score! Leaderboard updated.', 0DH, 0AH, '$'
+LD_MSG_SAVE_ERR DB 'Warning: Could not update LEADER.TXT.', 0DH, 0AH, '$'
 LD_MSG_IO_ERR   DB 'Error: Could not read C:\LEADER.TXT.$'
 LD_MSG_WPM_U    DB ' WPM$'
 LD_MSG_PCT      DB '%$'

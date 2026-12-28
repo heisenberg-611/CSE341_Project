@@ -33,6 +33,7 @@ git config core.hooksPath .githooks
 | **Member 1** | `src/word_gen.inc`, `src/quotes.inc`, `data/WORDS.TXT`, `data/QUOTES.TXT` | `WG_`, `QT_` |
 | **Member 2** | `src/typing.inc`, `src/metrics.inc` | `TP_`, `MT_` |
 | **Member 3** | `src/history.inc`, `src/leader.inc`, `data/HISTORY.TXT`, `data/LEADER.TXT` | `HS_`, `LD_` |
+| **Shared** (coordinate first) | `src/auth.inc`, `data/USERS.TXT` | `AU_` |
 
 - **Do not edit another member's `.inc` file** without coordinating first.
 - **Shared files (`src/main.asm`, `src/shared_data.inc`)**: Keep edits minimal and additive. Announce any new shared variables or changed procedure signatures in `DEVLOG.md` under **Shared Interface Changes**.
@@ -41,7 +42,7 @@ git config core.hooksPath .githooks
 
 Because emu8086 includes all `.inc` files into a single assembly unit:
 
-1. **Prefix all internal labels and helper `PROC`s** with your module prefix (`WG_`, `QT_`, `TP_`, `MT_`, `HS_`, `LD_`) so two modules never define the same label name.
+1. **Prefix all internal labels and helper `PROC`s** with your module prefix (`WG_`, `QT_`, `TP_`, `MT_`, `HS_`, `LD_`, or `AU_` for shared accounts) so two modules never define the same label name.
 2. **Preserve registers**: Save and restore any registers your `PROC` modifies (`PUSH AX / BX / CX / DX / SI / DI` ... `POP` in reverse order) unless a register is explicitly documented as a return value.
 3. **Keep `.DATA` definitions in `src/shared_data.inc`**: Do not reopen `.DATA` inside `.inc` code modules (emu8086's assembler is strict about segment switching).
 4. **Use DOS 8.3 filenames** (max 8 chars + 3 char ext, e.g., `WORDS.TXT`) for all files in `data/`.
