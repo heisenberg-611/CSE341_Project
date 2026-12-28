@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-28 — Member 1 (`m1/feature-1-word-gen`)
+- **Module(s):** `src/word_gen.inc`, `src/shared_data.inc`, `src/main.asm`, `data/WORDS.TXT`
+- **Summary:** Implemented Feature 1 (`GENERATE_WORD_TEST` — Random Word Generation and Test Mode Selection). Added Word Count mode (5 / 10 / 20 / 30 words) and Time Limit mode (15s / 30s / 60s), DOS file reader (`3Dh`/`3Fh`/`3Eh`) for `C:\WORDS.TXT` with comment/whitespace-tolerant word indexing (up to 160 words / 2048 bytes), a pure-8086 16-bit xorshift PRNG seeded from DOS time + BIOS ticks + run salt (with no consecutive word repeats), safe 255-char assembly into `TARGET_TEXT`/`TARGET_LEN`, and expanded `data/WORDS.TXT` to 120 words.
+- **Shared Interface Changes:** Added `WG_`-prefixed constants, state variables (`WG_TEST_MODE`, `WG_WORD_GOAL`, `WG_TIME_LIMIT`, `WG_GEN_COUNT`), buffers (`WG_FILE_BUF`, `WG_WORD_OFF`, `WG_WORD_LEN`), and UI strings to `src/shared_data.inc`. Added a 2-line `TARGET_LEN == 0` guard under `DO_WORD_TEST` in `src/main.asm` so choosing Back to Main Menu or hitting a missing-file error returns directly to `MENU_LOOP`.
+- **Tested in emu8086:** Pending
+
 ### 2026-12-28 — Member 2 (`shared/user-accounts`)
 - **Module(s):** `src/metrics.inc`, `src/shared_data.inc`
 - **Summary:** `Performance Rating` now uses accuracy and speed instead of speed alone, which gave `Keep Practicing` to every session under 20 WPM. Points = `LAST_ACC / 2 + min(LAST_WPM, 50)`: 90+ Pro Typist, 75+ Advanced, 60+ Intermediate, 40+ Beginner, otherwise Keep Practicing.

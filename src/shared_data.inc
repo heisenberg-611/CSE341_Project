@@ -359,3 +359,58 @@ LD_MSG_WPM_U    DB ' WPM$'
 LD_MSG_PCT      DB '%$'
 LD_MSG_PTS_U    DB ' pts$'
 LD_MSG_PRESS    DB 'Press any key to return to menu...$'
+
+; --- Feature 1 (word_gen.inc) Constants, State & Strings ---
+WG_BUF_SIZE     EQU 2048     ; Max bytes read from C:\WORDS.TXT
+WG_MAX_WORDS    EQU 160      ; Max words indexed from WORDS.TXT
+WG_MAX_WORD_LEN EQU 24       ; Max accepted length of a single word
+WG_MAX_TARGET   EQU 255      ; Must match TP_MAX_LEN (TARGET_TEXT is 256 bytes)
+
+WG_TEST_MODE    DB 0         ; 0=cancelled, 1=Word Count, 2=Time Limit
+WG_WORD_GOAL    DW 10        ; Target number of words to generate
+WG_TIME_LIMIT   DW 0         ; Time limit in seconds (0=untimed, 15/30/60=timed)
+WG_GEN_COUNT    DW 0         ; Actual number of words placed in TARGET_TEXT
+
+WG_FILE_HDL     DW 0         ; Active DOS file handle (0 = closed)
+WG_FILE_LEN     DW 0         ; Bytes read from C:\WORDS.TXT
+WG_WORD_CNT     DW 0         ; Number of words parsed from WG_FILE_BUF
+WG_RNG_SEED     DW 0ACE1H    ; 16-bit xorshift PRNG state (non-zero)
+WG_RNG_SALT     DW 0         ; Increments each run so fast repeats still vary
+WG_LAST_IDX     DW 0FFFFH    ; Previous picked word index (avoids repeats)
+
+WG_FILE_BUF     DB 2048 DUP(0)
+WG_WORD_OFF     DW 160 DUP(0)
+WG_WORD_LEN     DB 160 DUP(0)
+
+WG_MSG_HDR      DB 0DH, 0AH, 0DH, 0AH, '========================================', 0DH, 0AH
+                DB '      WORD TYPING TEST - MODE SETUP     ', 0DH, 0AH
+                DB '========================================', 0DH, 0AH, '$'
+WG_MSG_MODE     DB 0DH, 0AH, 'Select Test Mode:'
+                DB 0DH, 0AH, '  1. Word Count Mode (choose number of words)'
+                DB 0DH, 0AH, '  2. Time Limit Mode (choose duration)'
+                DB 0DH, 0AH, '  3. Back to Main Menu'
+                DB 0DH, 0AH, 'Choice (1-3): $'
+WG_MSG_COUNT    DB 0DH, 0AH, 0DH, 0AH, 'Select Word Count:'
+                DB 0DH, 0AH, '  1. 5 Words   (Quick)'
+                DB 0DH, 0AH, '  2. 10 Words  (Short)'
+                DB 0DH, 0AH, '  3. 20 Words  (Medium)'
+                DB 0DH, 0AH, '  4. 30 Words  (Long)'
+                DB 0DH, 0AH, 'Choice (1-4): $'
+WG_MSG_TIME     DB 0DH, 0AH, 0DH, 0AH, 'Select Time Limit:'
+                DB 0DH, 0AH, '  1. 15 Seconds (15 words)'
+                DB 0DH, 0AH, '  2. 30 Seconds (25 words)'
+                DB 0DH, 0AH, '  3. 60 Seconds (35 words)'
+                DB 0DH, 0AH, 'Choice (1-3): $'
+WG_MSG_BAD_OPT  DB 0DH, 0AH, 'Invalid choice. Please try again.', 0DH, 0AH, '$'
+WG_MSG_FILE_ERR DB 0DH, 0AH, 'Error: Could not open C:\WORDS.TXT.'
+                DB 0DH, 0AH, 'Copy data\WORDS.TXT to emu8086\vdrive\C\ and retry.', 0DH, 0AH, '$'
+WG_MSG_EMPTY    DB 0DH, 0AH, 'Error: C:\WORDS.TXT contains no valid words.', 0DH, 0AH, '$'
+WG_MSG_READY_1  DB 0DH, 0AH, 0DH, 0AH, 'Loaded $'
+WG_MSG_READY_2  DB ' words from C:\WORDS.TXT.', 0DH, 0AH, 'Generated $'
+WG_MSG_READY_3  DB ' random words ($'
+WG_MSG_READY_4  DB ' chars).$'
+WG_MSG_TIMED_1  DB 0DH, 0AH, 'Mode: Time Limit ($'
+WG_MSG_TIMED_2  DB ' seconds)$'
+WG_MSG_WC_MODE  DB 0DH, 0AH, 'Mode: Word Count$'
+WG_MSG_PRESS    DB 0DH, 0AH, 'Press any key to start typing...$'
+WG_MSG_ERR_WAIT DB 'Press any key to return to menu...$'
