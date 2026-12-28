@@ -1,0 +1,8 @@
+# Ensure emu8086 source and DOS data files always check out with CRLF
+*.asm text eol=crlf
+*.inc text eol=crlf
+data/*.TXT text eol=crlf
+
+# Keep shell scripts and Git hooks LF across all platforms
+.githooks/* text eol=lf
+*.sh text eol=lf
