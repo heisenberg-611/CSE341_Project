@@ -616,23 +616,36 @@ MT_AB_NEXT:
 MT_DRAW_ACC_BAR ENDP
 
 ; ----------------------------------------------------------------------------
-; MT_DRAW_RATING - Display performance tier based on LAST_WPM at (DH, DL)
-; IN:  DH = row, DL = col
+; MT_DRAW_RATING - Display performance tier from accuracy AND speed at (DH, DL)
+;   Points (0..100) = LAST_ACC / 2 + min(LAST_WPM, 50)
+;   >= 90 Pro Typist, >= 75 Advanced, >= 60 Intermediate, >= 40 Beginner,
+;   otherwise Keep Practicing
+; IN:  LAST_ACC, LAST_WPM, DH = row, DL = col
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
 MT_DRAW_RATING PROC
     PUSH AX
+    PUSH BX
     PUSH DX
     PUSH SI
 
-    MOV AX, LAST_WPM
-    CMP AX, 80
+    ; Accuracy gives up to 50 points, speed up to 50 points
+    MOV BX, LAST_WPM
+    CMP BX, 50
+    JBE MT_DRT_WPM_OK
+    MOV BX, 50
+MT_DRT_WPM_OK:
+    MOV AX, LAST_ACC
+    SHR AX, 1
+    ADD AX, BX                  ; AX = points (0..100)
+
+    CMP AX, 90
     JAE MT_DRT_PRO
-    CMP AX, 60
+    CMP AX, 75
     JAE MT_DRT_FAST
-    CMP AX, 40
+    CMP AX, 60
     JAE MT_DRT_INT
-    CMP AX, 20
+    CMP AX, 40
     JAE MT_DRT_BEG
 
     MOV AH, MT_ATTR_BAD
@@ -663,6 +676,7 @@ MT_DRT_PRINT:
 
     POP SI
     POP DX
+    POP BX
     POP AX
     RET
 MT_DRAW_RATING ENDP

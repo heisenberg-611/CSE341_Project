@@ -14,11 +14,23 @@ MAIN PROC
     MOV AX, @DATA
     MOV DS, AX
 
+AUTH_GATE:
+    ; Nobody reaches the main menu without logging in or signing up
+    LEA DX, MSG_BANNER
+    MOV AH, 09H
+    INT 21H
+    CALL AUTH_MENU
+    CMP WORD PTR CUR_USER_LEN, 0
+    JNE MENU_LOOP
+    JMP EXIT_PROGRAM            ; User chose Exit
+
 MENU_LOOP:
     ; Display main menu
     LEA DX, MSG_BANNER
     MOV AH, 09H
     INT 21H
+
+    CALL PRINT_CUR_USER
 
     LEA DX, MSG_MENU
     MOV AH, 09H
@@ -37,18 +49,28 @@ MENU_LOOP:
     CMP AL, '4'
     JE DO_LEADERBOARD
     CMP AL, '5'
-    JE EXIT_PROGRAM
+    JE DO_LOGOUT
+    CMP AL, '6'
+    JE DO_EXIT
 
     LEA DX, MSG_INVALID
     MOV AH, 09H
     INT 21H
     JMP MENU_LOOP
 
+DO_EXIT:
+    JMP EXIT_PROGRAM
+
+DO_LOGOUT:
+    CALL LOGOUT_USER
+    JMP AUTH_GATE
+
 DO_WORD_TEST:
     CALL GENERATE_WORD_TEST
     CALL RUN_TYPING_SESSION
     CALL ANALYZE_PERFORMANCE
     CALL SAVE_HISTORY
+    CALL UPDATE_LEADERBOARD
     JMP MENU_LOOP
 
 DO_QUOTE_TEST:
@@ -56,6 +78,7 @@ DO_QUOTE_TEST:
     CALL RUN_TYPING_SESSION
     CALL ANALYZE_PERFORMANCE
     CALL SAVE_HISTORY
+    CALL UPDATE_LEADERBOARD
     JMP MENU_LOOP
 
 DO_HISTORY:
@@ -76,8 +99,9 @@ EXIT_PROGRAM:
 MAIN ENDP
 
 ; ============================================================================
-; Feature Modules (3 Members x 2 Features)
+; Feature Modules (Shared User Accounts + 3 Members x 2 Features)
 ; ============================================================================
+INCLUDE 'auth.inc'          ; Shared   - Sign up, log in, log out
 INCLUDE 'word_gen.inc'      ; Member 1 - Feature 1
 INCLUDE 'quotes.inc'        ; Member 1 - Feature 2
 INCLUDE 'typing.inc'        ; Member 2 - Feature 3
