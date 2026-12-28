@@ -68,7 +68,9 @@ DO_LOGOUT:
 DO_WORD_TEST:
     CALL GENERATE_WORD_TEST
     CMP WORD PTR TARGET_LEN, 0
-    JE MENU_LOOP
+    JNE DO_WORD_RUN
+    JMP MENU_LOOP
+DO_WORD_RUN:
     CALL RUN_TYPING_SESSION
     CALL ANALYZE_PERFORMANCE
     CALL SAVE_HISTORY
@@ -77,6 +79,10 @@ DO_WORD_TEST:
 
 DO_QUOTE_TEST:
     CALL LOAD_RANDOM_QUOTE
+    CMP WORD PTR TARGET_LEN, 0
+    JNE DO_QUOTE_RUN
+    JMP MENU_LOOP
+DO_QUOTE_RUN:
     CALL RUN_TYPING_SESSION
     CALL ANALYZE_PERFORMANCE
     CALL SAVE_HISTORY
@@ -104,11 +110,11 @@ MAIN ENDP
 ; Feature Modules (Shared User Accounts + 3 Members x 2 Features)
 ; ============================================================================
 INCLUDE 'auth.inc'          ; Shared   - Sign up, log in, log out
-INCLUDE 'word_gen.inc'      ; Member 1 - Feature 1
-INCLUDE 'quotes.inc'        ; Member 1 - Feature 2
-INCLUDE 'typing.inc'        ; Member 2 - Feature 3
-INCLUDE 'metrics.inc'       ; Member 2 - Feature 4
-INCLUDE 'history.inc'       ; Member 3 - Feature 5
-INCLUDE 'leader.inc'        ; Member 3 - Feature 6
+INCLUDE 'word_gen.inc'      ; Dhrubojyoti - Feature 1
+INCLUDE 'quotes.inc'        ; Dhrubojyoti - Feature 2
+INCLUDE 'typing.inc'        ; Tasnim - Feature 3
+INCLUDE 'metrics.inc'       ; Tasnim - Feature 4
+INCLUDE 'history.inc'       ; Tutul - Feature 5
+INCLUDE 'leader.inc'        ; Tutul - Feature 6
 
 END MAIN

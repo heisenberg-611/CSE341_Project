@@ -414,3 +414,29 @@ WG_MSG_TIMED_2  DB ' seconds)$'
 WG_MSG_WC_MODE  DB 0DH, 0AH, 'Mode: Word Count$'
 WG_MSG_PRESS    DB 0DH, 0AH, 'Press any key to start typing...$'
 WG_MSG_ERR_WAIT DB 'Press any key to return to menu...$'
+
+; --- Feature 2 (quotes.inc) Constants, State & Strings ---
+QT_BUF_SIZE     EQU 384      ; Bytes read per random-seek sample (fits 2+ quotes)
+QT_MAX_LEN      EQU 255      ; Must match TP_MAX_LEN (TARGET_TEXT is 256 bytes)
+
+QT_FILE_HDL     DW 0         ; Active DOS file handle (0 = closed)
+QT_FILE_SIZE    DW 0         ; Size of C:\QUOTES.TXT in bytes (clamped <= 65535)
+QT_SEEK_POS     DW 0         ; Current seek offset for random chunk read
+QT_CHUNK_LEN    DW 0         ; Actual bytes read into QT_CHUNK_BUF
+QT_RNG_SEED     DW 5A3CH     ; 16-bit xorshift PRNG state (non-zero)
+QT_RNG_SALT     DW 0         ; Increments each run so consecutive quotes vary
+QT_LAST_OFF     DW 0FFFFH    ; File offset of previous quote (avoids repeats)
+QT_CUR_OFF      DW 0         ; File offset of currently picked quote
+
+QT_CHUNK_BUF    DB 384 DUP(0); Scratch buffer for O(1) random-seek quote reads
+
+QT_MSG_HDR      DB 0DH, 0AH, 0DH, 0AH, '========================================', 0DH, 0AH
+                DB '      QUOTE-BASED TYPING CHALLENGE      ', 0DH, 0AH
+                DB '========================================', 0DH, 0AH, '$'
+QT_MSG_FILE_ERR DB 0DH, 0AH, 'Error: Could not open C:\QUOTES.TXT.'
+                DB 0DH, 0AH, 'Copy data\QUOTES.TXT to emu8086\vdrive\C\ and retry.', 0DH, 0AH, '$'
+QT_MSG_EMPTY    DB 0DH, 0AH, 'Error: C:\QUOTES.TXT contains no valid quotes.', 0DH, 0AH, '$'
+QT_MSG_READY_1  DB 0DH, 0AH, 'Random quote loaded ($'
+QT_MSG_READY_2  DB ' chars) from C:\QUOTES.TXT.$'
+QT_MSG_PROMPT   DB 0DH, 0AH, '[Any key] Start   [R] New Quote   [Esc] Main Menu$'
+QT_MSG_ERR_WAIT DB 'Press any key to return to menu...$'

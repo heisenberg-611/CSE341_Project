@@ -3,3 +3,23 @@ Practice makes progress when you focus on accuracy first.
 Assembly language brings you closer to how the processor thinks.
 Consistency beats speed when learning any new skill.
 Clean code and clear logic make debugging much easier.
+Simplicity is the soul of efficiency in every great program.
+Small daily improvements lead to remarkable results over time.
+First solve the problem, then write the code to express it.
+Precision in thought produces clarity in every line you type.
+A good programmer looks both ways before crossing a one-way street.
+Measure twice and cut once applies to software as much as carpentry.
+Great engineering turns complex ideas into simple, reliable tools.
+Every expert was once a beginner who refused to stop practicing.
+Speed follows naturally once your fingers learn the right rhythm.
+Understanding the hardware makes you a sharper systems programmer.
+Clear naming saves more time than any clever shortcut ever could.
+Patience and persistence turn hard bugs into valuable lessons.
+Good tools fade into the background and let you focus on the craft.
+Discipline is choosing between what you want now and what you want most.
+Reading code carefully is half the battle of writing better code.
+Focus on steady rhythm rather than rushing through every sentence.
+Well-structured programs are easier to test, share, and maintain.
+Every keystroke is a tiny habit; train the ones worth keeping.
+The best way to predict the future is to build it step by step.
+Curiosity and careful testing are the foundation of great software.

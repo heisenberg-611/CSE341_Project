@@ -617,7 +617,8 @@ MT_DRAW_ACC_BAR ENDP
 
 ; ----------------------------------------------------------------------------
 ; MT_DRAW_RATING - Display performance tier from accuracy AND speed at (DH, DL)
-;   Points (0..100) = LAST_ACC / 2 + min(LAST_WPM, 50)
+;   Calibrated for emu8086's 16-byte keyboard buffer & emulation speed:
+;   Points (0..100) = (LAST_ACC * 7) / 10 + min(LAST_WPM, 15) * 2
 ;   >= 90 Pro Typist, >= 75 Advanced, >= 60 Intermediate, >= 40 Beginner,
 ;   otherwise Keep Practicing
 ; IN:  LAST_ACC, LAST_WPM, DH = row, DL = col
@@ -626,18 +627,30 @@ MT_DRAW_ACC_BAR ENDP
 MT_DRAW_RATING PROC
     PUSH AX
     PUSH BX
+    PUSH CX
     PUSH DX
     PUSH SI
 
-    ; Accuracy gives up to 50 points, speed up to 50 points
+    ; Speed gives up to 30 points (saturates at 15 WPM for emu8086)
     MOV BX, LAST_WPM
-    CMP BX, 50
+    CMP BX, 15
     JBE MT_DRT_WPM_OK
-    MOV BX, 50
+    MOV BX, 15
 MT_DRT_WPM_OK:
+    SHL BX, 1                   ; BX = min(LAST_WPM, 15) * 2 (0..30)
+
+    ; Accuracy gives up to 70 points: (LAST_ACC * 7) / 10 (8-bit ops keep DX intact)
     MOV AX, LAST_ACC
-    SHR AX, 1
-    ADD AX, BX                  ; AX = points (0..100)
+    CMP AX, 100
+    JBE MT_DRT_ACC_OK
+    MOV AX, 100
+MT_DRT_ACC_OK:
+    MOV CL, 7
+    MUL CL                      ; AX = AL * 7 (0..700)
+    MOV CL, 10
+    DIV CL                      ; AL = AX / 10 (0..70), AH = remainder
+    XOR AH, AH
+    ADD AX, BX                  ; AX = total points (0..100)
 
     CMP AX, 90
     JAE MT_DRT_PRO
@@ -676,6 +689,7 @@ MT_DRT_PRINT:
 
     POP SI
     POP DX
+    POP CX
     POP BX
     POP AX
     RET
