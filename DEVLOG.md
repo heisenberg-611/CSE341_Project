@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-28 18:17 — Member 1 (`m1/feature-2-quotes`)
+- **Module(s):** `src/quotes.inc`, `src/shared_data.inc`, `src/main.asm`, `data/QUOTES.TXT`
+- **Summary:** Implemented Feature 2 (`LOAD_RANDOM_QUOTE` — Quote-Based Typing Challenge) using O(1) random-seek sampling: opens `C:\QUOTES.TXT` once, queries file size via DOS LSEEK (`AH=42h, AL=02h`), seeks to a random byte offset (`AH=42h, AL=00h`), reads a 384-byte chunk (`AH=3Fh`), aligns to the next line boundary (wrapping to offset 0 near EOF), skips comments/blank lines, trims trailing spaces, and copies the quote into `TARGET_TEXT` (`<= 255` chars). Avoids back-to-back repeats, supports `[R]` reroll / `[Esc]` cancel / `[Any key]` start, and expands `data/QUOTES.TXT` to 25 quotes.
+- **Shared Interface Changes:** Added `QT_`-prefixed constants, state variables, 384-byte `QT_CHUNK_BUF`, and UI strings in `src/shared_data.inc`. Added a `TARGET_LEN == 0` guard under `DO_QUOTE_TEST` in `src/main.asm` so cancelling or missing `QUOTES.TXT` returns directly to `MENU_LOOP`.
+- **Tested in emu8086:** Pending
+
 ### 2026-12-28 18:11 — Member 1 (`m1/feature-1-word-gen`)
 - **Module(s):** `src/word_gen.inc`, `src/shared_data.inc`
 - **Summary:** Optimized Feature 1 (`GENERATE_WORD_TEST`) from O(file size) full-file word parsing to O(K) direct random-seek sampling: opens `C:\WORDS.TXT` once, queries file size via DOS LSEEK (`AH=42h, AL=02h`), and for each requested word seeks to a random byte offset (`AH=42h, AL=00h`), reads only a 64-byte chunk (`AH=3Fh`), aligns to the next line boundary (wrapping to offset 0 near EOF), and copies the word directly into `TARGET_TEXT`. Cuts emulated instructions by >15x and reduces `.DATA` usage by ~2.5 KB.
