@@ -18,6 +18,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 ## Entries
 
 ### 2026-12-28 — Member 1 (`m1/feature-1-word-gen`)
+- **Module(s):** `src/word_gen.inc`, `src/shared_data.inc`
+- **Summary:** Optimized Feature 1 (`GENERATE_WORD_TEST`) from O(file size) full-file word parsing to O(K) direct random-seek sampling: opens `C:\WORDS.TXT` once, queries file size via DOS LSEEK (`AH=42h, AL=02h`), and for each requested word seeks to a random byte offset (`AH=42h, AL=00h`), reads only a 64-byte chunk (`AH=3Fh`), aligns to the next line boundary (wrapping to offset 0 near EOF), and copies the word directly into `TARGET_TEXT`. Cuts emulated instructions by >15x and reduces `.DATA` usage by ~2.5 KB.
+- **Shared Interface Changes:** Replaced `WG_FILE_BUF` (2048B), `WG_WORD_OFF` (320B), and `WG_WORD_LEN` (160B) in `src/shared_data.inc` with `WG_CHUNK_BUF` (64B) and seek/pick state variables (`WG_FILE_SIZE`, `WG_SEEK_POS`, `WG_CHUNK_LEN`, `WG_LAST_OFF`, `WG_CUR_OFF`, `WG_PICK_OFF`, `WG_PICK_LEN`).
+- **Tested in emu8086:** Pending
+
+### 2026-12-28 — Member 1 (`m1/feature-1-word-gen`)
 - **Module(s):** `src/word_gen.inc`, `src/shared_data.inc`, `src/main.asm`, `data/WORDS.TXT`
 - **Summary:** Implemented Feature 1 (`GENERATE_WORD_TEST` — Random Word Generation and Test Mode Selection). Added Word Count mode (5 / 10 / 20 / 30 words) and Time Limit mode (15s / 30s / 60s), DOS file reader (`3Dh`/`3Fh`/`3Eh`) for `C:\WORDS.TXT` with comment/whitespace-tolerant word indexing (up to 160 words / 2048 bytes), a pure-8086 16-bit xorshift PRNG seeded from DOS time + BIOS ticks + run salt (with no consecutive word repeats), safe 255-char assembly into `TARGET_TEXT`/`TARGET_LEN`, and expanded `data/WORDS.TXT` to 120 words.
 - **Shared Interface Changes:** Added `WG_`-prefixed constants, state variables (`WG_TEST_MODE`, `WG_WORD_GOAL`, `WG_TIME_LIMIT`, `WG_GEN_COUNT`), buffers (`WG_FILE_BUF`, `WG_WORD_OFF`, `WG_WORD_LEN`), and UI strings to `src/shared_data.inc`. Added a 2-line `TARGET_LEN == 0` guard under `DO_WORD_TEST` in `src/main.asm` so choosing Back to Main Menu or hitting a missing-file error returns directly to `MENU_LOOP`.

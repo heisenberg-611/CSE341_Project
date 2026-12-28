@@ -4,21 +4,22 @@
 ; Public Entry Point:
 ;   GENERATE_WORD_TEST
 ;
-; Responsibilities:
-; - Prompt user for test mode (Word Count mode or Time Limit mode)
-; - Open and read C:\WORDS.TXT via DOS INT 21H (3Dh / 3Fh / 3Eh)
-; - Parse all words into WG_WORD_OFF / WG_WORD_LEN index arrays
-; - Seed a 16-bit xorshift PRNG from system clock + BIOS ticks + salt
-; - Randomly assemble space-separated words into TARGET_TEXT (<= 255 chars)
-;   without repeating the same word back-to-back, and set TARGET_LEN
+; Fast O(K) Random-Seek Architecture (optimized for emu8086):
+; - Instead of reading and parsing every word in C:\WORDS.TXT on each test,
+;   opens C:\WORDS.TXT once, queries its byte size with DOS LSEEK (AH=42h/AL=2),
+;   and for each requested word seeks to a random byte offset (AH=42h/AL=0),
+;   reads only a 64-byte chunk (AH=3Fh), aligns to the next line boundary,
+;   and copies that word straight into TARGET_TEXT (<= 255 chars).
+; - Scales in O(K) regardless of how large WORDS.TXT is, avoids back-to-back
+;   duplicate words, and uses only 64 bytes of scratch buffer in .DATA.
 ;
 ; All data/constants live in src/shared_data.inc (no .DATA/.CODE switches).
 ; All internal labels and helper PROCs use the WG_ prefix.
 ; ============================================================================
 
 ; ----------------------------------------------------------------------------
-; GENERATE_WORD_TEST - Interactive mode setup + random word test generator
-; IN:  None (reads C:\WORDS.TXT via FILE_WORDS)
+; GENERATE_WORD_TEST - Interactive mode setup + fast random word generator
+; IN:  None (samples C:\WORDS.TXT via FILE_WORDS)
 ; OUT: TARGET_TEXT, TARGET_LEN (0 if cancelled or file error),
 ;      WG_TEST_MODE, WG_WORD_GOAL, WG_TIME_LIMIT, WG_GEN_COUNT
 ; NOTE: Preserves all registers.
@@ -34,30 +35,21 @@ GENERATE_WORD_TEST PROC
 
     ; Reset shared target state and mode outputs
     MOV WORD PTR TARGET_LEN, 0
+    MOV BYTE PTR TARGET_TEXT, 0
     MOV BYTE PTR WG_TEST_MODE, 0
     MOV WORD PTR WG_TIME_LIMIT, 0
     MOV WORD PTR WG_GEN_COUNT, 0
-
-    ; Clear TARGET_TEXT buffer (256 bytes = 128 words)
-    MOV AX, DS
-    MOV ES, AX
-    CLD
-    LEA DI, TARGET_TEXT
-    XOR AX, AX
-    MOV CX, 128
-    REP STOSW
 
     ; Step 1: Ask user for test mode (Word Count / Time Limit / Back)
     CALL WG_SELECT_MODE
     CMP AL, 0
     JE WG_GWT_DONE              ; User chose Back to Main Menu
 
-    ; Step 2: Load and index words from C:\WORDS.TXT
-    CALL WG_LOAD_WORDS
+    ; Step 2: Open C:\WORDS.TXT and determine file size via LSEEK to EOF
+    CALL WG_OPEN_WORDS
     CMP AX, 0
-    JNE WG_GWT_HAVE_WORDS
+    JNE WG_GWT_OPEN_OK
 
-    ; File missing/unreadable or no words parsed -> wait for key and return
     LEA DX, WG_MSG_ERR_WAIT
     MOV AH, 09H
     INT 21H
@@ -65,12 +57,30 @@ GENERATE_WORD_TEST PROC
     INT 16H
     JMP WG_GWT_DONE
 
-WG_GWT_HAVE_WORDS:
-    ; Step 3: Seed PRNG and build randomized TARGET_TEXT
+WG_GWT_OPEN_OK:
+    ; Step 3: Seed PRNG and sample WG_WORD_GOAL random words directly from file
     CALL WG_SEED_RNG
     CALL WG_BUILD_TARGET
 
-    ; Step 4: Print summary and pause briefly before typing screen clears
+    ; Always close file handle immediately after sampling
+    CALL WG_CLOSE_WORDS
+
+    ; Verify at least 1 word was generated (guards comment-only/blank files)
+    CMP WORD PTR TARGET_LEN, 0
+    JNE WG_GWT_READY
+
+    LEA DX, WG_MSG_EMPTY
+    MOV AH, 09H
+    INT 21H
+    LEA DX, WG_MSG_ERR_WAIT
+    MOV AH, 09H
+    INT 21H
+    MOV AH, 00H
+    INT 16H
+    JMP WG_GWT_DONE
+
+WG_GWT_READY:
+    ; Step 4: Print brief summary and pause before typing screen clears
     CALL WG_PRINT_SUMMARY
     MOV AH, 00H
     INT 16H
@@ -241,192 +251,259 @@ WG_ST_DONE:
 WG_SELECT_TIME ENDP
 
 ; ----------------------------------------------------------------------------
-; WG_LOAD_WORDS - Read C:\WORDS.TXT into WG_FILE_BUF and parse word index
-; IN:  FILE_WORDS ASCIIZ path
-; OUT: AX = WG_WORD_CNT (0 on open/read error or empty word list)
+; WG_OPEN_WORDS - Open C:\WORDS.TXT and query its byte length via LSEEK
+; OUT: AX = WG_FILE_SIZE (0 on open/seek error or empty file)
+;      Leaves WG_FILE_HDL open on success; closes it on failure.
 ; NOTE: Preserves all registers except AX.
 ; ----------------------------------------------------------------------------
-WG_LOAD_WORDS PROC
+WG_OPEN_WORDS PROC
     PUSH BX
     PUSH CX
     PUSH DX
-    PUSH SI
 
     MOV WORD PTR WG_FILE_HDL, 0
-    MOV WORD PTR WG_FILE_LEN, 0
-    MOV WORD PTR WG_WORD_CNT, 0
+    MOV WORD PTR WG_FILE_SIZE, 0
 
     ; Open C:\WORDS.TXT read-only (INT 21h / AH=3Dh, AL=00h)
     MOV AH, 3DH
     MOV AL, 00H
     LEA DX, FILE_WORDS
     INT 21H
-    JC WG_LW_OPEN_ERR
+    JC WG_OW_OPEN_ERR
 
     MOV WG_FILE_HDL, AX
-    XOR SI, SI                  ; SI = total bytes read so far
 
-WG_LW_READ_LOOP:
-    MOV CX, WG_BUF_SIZE
-    SUB CX, SI                  ; Remaining space in WG_FILE_BUF
-    JZ WG_LW_CLOSE              ; Buffer full
-
-    MOV AH, 3FH
+    ; LSEEK to EOF (AL=02h, CX:DX=0) -> DX:AX = file size in bytes
+    MOV AH, 42H
+    MOV AL, 02H
     MOV BX, WG_FILE_HDL
-    LEA DX, WG_FILE_BUF
-    ADD DX, SI
+    XOR CX, CX
+    XOR DX, DX
     INT 21H
-    JC WG_LW_READ_ERR
+    JC WG_OW_SEEK_ERR
 
-    TEST AX, AX                 ; AX == 0 means EOF
-    JZ WG_LW_CLOSE
+    ; Clamp file size to 0FFFFh if > 64 KB
+    TEST DX, DX
+    JZ WG_OW_CHK_EMPTY
+    MOV AX, 0FFFFH
 
-    ADD SI, AX
-    JMP WG_LW_READ_LOOP
-
-WG_LW_CLOSE:
-    MOV WG_FILE_LEN, SI
-
-    ; Close file handle safely
-    MOV BX, WG_FILE_HDL
-    TEST BX, BX
-    JZ WG_LW_AFTER_CLOSE
-    MOV AH, 3EH
-    INT 21H
-    MOV WORD PTR WG_FILE_HDL, 0
-
-WG_LW_AFTER_CLOSE:
-    CALL WG_PARSE_WORDS
-    MOV AX, WG_WORD_CNT
+WG_OW_CHK_EMPTY:
     TEST AX, AX
-    JNZ WG_LW_RET
+    JZ WG_OW_EMPTY
 
+    MOV WG_FILE_SIZE, AX
+    JMP WG_OW_RET
+
+WG_OW_EMPTY:
+    CALL WG_CLOSE_WORDS
     LEA DX, WG_MSG_EMPTY
     MOV AH, 09H
     INT 21H
     XOR AX, AX
-    JMP WG_LW_RET
+    JMP WG_OW_RET
 
-WG_LW_READ_ERR:
-    ; Close open handle before reporting error
-    MOV BX, WG_FILE_HDL
-    TEST BX, BX
-    JZ WG_LW_OPEN_ERR
-    MOV AH, 3EH
-    INT 21H
-    MOV WORD PTR WG_FILE_HDL, 0
+WG_OW_SEEK_ERR:
+    CALL WG_CLOSE_WORDS
 
-WG_LW_OPEN_ERR:
+WG_OW_OPEN_ERR:
     LEA DX, WG_MSG_FILE_ERR
     MOV AH, 09H
     INT 21H
     XOR AX, AX
 
-WG_LW_RET:
-    POP SI
+WG_OW_RET:
     POP DX
     POP CX
     POP BX
     RET
-WG_LOAD_WORDS ENDP
+WG_OPEN_WORDS ENDP
 
 ; ----------------------------------------------------------------------------
-; WG_PARSE_WORDS - Index non-comment words in WG_FILE_BUF[0..WG_FILE_LEN-1]
-; IN:  WG_FILE_BUF, WG_FILE_LEN
-; OUT: WG_WORD_CNT, WG_WORD_OFF[], WG_WORD_LEN[]
+; WG_CLOSE_WORDS - Close WG_FILE_HDL if currently open
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
-WG_PARSE_WORDS PROC
+WG_CLOSE_WORDS PROC
     PUSH AX
+    PUSH BX
+
+    MOV BX, WG_FILE_HDL
+    TEST BX, BX
+    JZ WG_CW_DONE
+    MOV AH, 3EH
+    INT 21H
+    MOV WORD PTR WG_FILE_HDL, 0
+
+WG_CW_DONE:
+    POP BX
+    POP AX
+    RET
+WG_CLOSE_WORDS ENDP
+
+; ----------------------------------------------------------------------------
+; WG_READ_CHUNK_AT - Seek to WG_SEEK_POS and read up to WG_CHUNK_SIZE bytes
+; IN:  WG_FILE_HDL, WG_SEEK_POS
+; OUT: AX = WG_CHUNK_LEN (0 on seek/read error or EOF)
+; NOTE: Preserves all registers except AX.
+; ----------------------------------------------------------------------------
+WG_READ_CHUNK_AT PROC
+    PUSH BX
+    PUSH CX
+    PUSH DX
+
+    MOV WORD PTR WG_CHUNK_LEN, 0
+
+    ; LSEEK from start (AL=00h, CX=0, DX=WG_SEEK_POS)
+    MOV AH, 42H
+    MOV AL, 00H
+    MOV BX, WG_FILE_HDL
+    XOR CX, CX
+    MOV DX, WG_SEEK_POS
+    INT 21H
+    JC WG_RC_FAIL
+
+    ; Read up to WG_CHUNK_SIZE (64) bytes into WG_CHUNK_BUF
+    MOV AH, 3FH
+    MOV BX, WG_FILE_HDL
+    MOV CX, WG_CHUNK_SIZE
+    LEA DX, WG_CHUNK_BUF
+    INT 21H
+    JC WG_RC_FAIL
+
+    MOV WG_CHUNK_LEN, AX
+    JMP WG_RC_RET
+
+WG_RC_FAIL:
+    XOR AX, AX
+
+WG_RC_RET:
+    POP DX
+    POP CX
+    POP BX
+    RET
+WG_READ_CHUNK_AT ENDP
+
+; ----------------------------------------------------------------------------
+; WG_SAMPLE_WORD - Pick one random complete word from C:\WORDS.TXT via LSEEK
+; IN:  WG_FILE_HDL, WG_FILE_SIZE
+; OUT: AX = WG_PICK_LEN (0 if no valid word found),
+;      WG_PICK_OFF = start index inside WG_CHUNK_BUF,
+;      WG_CUR_OFF  = file byte offset of picked word
+; NOTE: Preserves all registers except AX.
+; ----------------------------------------------------------------------------
+WG_SAMPLE_WORD PROC
     PUSH BX
     PUSH CX
     PUSH DX
     PUSH SI
-    PUSH DI
 
-    MOV WORD PTR WG_WORD_CNT, 0
-    XOR SI, SI                  ; SI = current byte index in WG_FILE_BUF
-    MOV CX, WG_FILE_LEN
-    TEST CX, CX
-    JZ WG_PW_DONE
+    MOV WORD PTR WG_PICK_LEN, 0
+    MOV BX, WG_FILE_SIZE
+    TEST BX, BX
+    JZ WG_SW_FAIL
 
-WG_PW_SKIP_WS:
-    CMP SI, CX
-    JAE WG_PW_DONE
+    ; Pick random byte offset in [0 .. WG_FILE_SIZE - 1]
+    CALL WG_NEXT_RAND
+    XOR DX, DX
+    DIV BX                      ; DX = random file offset
+    MOV WG_SEEK_POS, DX
 
-    MOV AL, WG_FILE_BUF[SI]
-    CMP AL, '#'                 ; Skip comment line starting with '#'
-    JE WG_PW_SKIP_COMMENT
-    CMP AL, 21H                 ; Whitespace or control char (<= ' ')
-    JB WG_PW_ADV_WS
-    CMP AL, 7EH                 ; Non-printable (> '~')
-    JA WG_PW_ADV_WS
-    JMP WG_PW_START_WORD
+    ; Up to 2 passes: pass 1 at random offset; pass 2 wraps to offset 0 if
+    ; the random offset landed on the last line of the file.
+    MOV CL, 2
 
-WG_PW_ADV_WS:
+WG_SW_TRY_SEEK:
+    CALL WG_READ_CHUNK_AT
+    TEST AX, AX
+    JZ WG_SW_WRAP
+
+    MOV DX, AX                  ; DX = WG_CHUNK_LEN
+    XOR SI, SI                  ; SI = scan index inside WG_CHUNK_BUF
+
+    ; If WG_SEEK_POS > 0, skip past the partial line to the next LF (0Ah)
+    CMP WORD PTR WG_SEEK_POS, 0
+    JE WG_SW_SKIP_WS
+
+WG_SW_FIND_LF:
+    CMP SI, DX
+    JAE WG_SW_WRAP              ; Reached end of chunk -> wrap to file start
+    MOV AL, WG_CHUNK_BUF[SI]
     INC SI
-    JMP WG_PW_SKIP_WS
+    CMP AL, 0AH
+    JNE WG_SW_FIND_LF
 
-WG_PW_SKIP_COMMENT:
-    INC SI
-    CMP SI, CX
-    JAE WG_PW_DONE
-    MOV AL, WG_FILE_BUF[SI]
-    CMP AL, 0AH                 ; Stop skipping at LF
-    JNE WG_PW_SKIP_COMMENT
-    INC SI
-    JMP WG_PW_SKIP_WS
-
-WG_PW_START_WORD:
-    ; Stop indexing if we reached WG_MAX_WORDS
-    MOV DI, WG_WORD_CNT
-    CMP DI, WG_MAX_WORDS
-    JAE WG_PW_DONE
-
-    MOV DX, SI                  ; DX = start offset of this word
-    XOR BX, BX                  ; BX = length of this word
-
-WG_PW_SCAN_WORD:
-    CMP SI, CX
-    JAE WG_PW_SAVE_WORD
-
-    MOV AL, WG_FILE_BUF[SI]
-    CMP AL, 21H                 ; Delimiter (space, CR, LF, tab)
-    JB WG_PW_SAVE_WORD
+WG_SW_SKIP_WS:
+    CMP SI, DX
+    JAE WG_SW_WRAP
+    MOV AL, WG_CHUNK_BUF[SI]
+    CMP AL, '#'                 ; Skip comment line
+    JE WG_SW_SKIP_CMT
+    CMP AL, 21H                 ; Skip space / CR / LF / tab
+    JB WG_SW_ADV_WS
     CMP AL, 7EH
-    JA WG_PW_SAVE_WORD
+    JA WG_SW_ADV_WS
+    JMP WG_SW_FOUND_START
 
+WG_SW_ADV_WS:
+    INC SI
+    JMP WG_SW_SKIP_WS
+
+WG_SW_SKIP_CMT:
+    INC SI
+    CMP SI, DX
+    JAE WG_SW_WRAP
+    MOV AL, WG_CHUNK_BUF[SI]
+    CMP AL, 0AH
+    JNE WG_SW_SKIP_CMT
+    INC SI
+    JMP WG_SW_SKIP_WS
+
+WG_SW_FOUND_START:
+    MOV WG_PICK_OFF, SI
+    MOV AX, WG_SEEK_POS
+    ADD AX, SI
+    MOV WG_CUR_OFF, AX          ; Absolute file offset of this word
+
+    XOR BX, BX                  ; BX = word length
+WG_SW_SCAN_WORD:
+    CMP SI, DX
+    JAE WG_SW_FINISH_WORD
+    MOV AL, WG_CHUNK_BUF[SI]
+    CMP AL, 21H
+    JB WG_SW_FINISH_WORD
+    CMP AL, 7EH
+    JA WG_SW_FINISH_WORD
     INC SI
     INC BX
-    JMP WG_PW_SCAN_WORD
+    JMP WG_SW_SCAN_WORD
 
-WG_PW_SAVE_WORD:
+WG_SW_FINISH_WORD:
     TEST BX, BX
-    JZ WG_PW_SKIP_WS
+    JZ WG_SW_WRAP
 
-    ; Clamp individual word length to WG_MAX_WORD_LEN (24)
     CMP BX, WG_MAX_WORD_LEN
-    JBE WG_PW_LEN_OK
+    JBE WG_SW_LEN_OK
     MOV BX, WG_MAX_WORD_LEN
-WG_PW_LEN_OK:
+WG_SW_LEN_OK:
+    MOV WG_PICK_LEN, BX
+    MOV AX, BX
+    JMP WG_SW_RET
 
-    ; Store WG_WORD_OFF[DI] = DX and WG_WORD_LEN[DI] = BL
-    MOV WG_WORD_LEN[DI], BL
-    SHL DI, 1                   ; Word array index = DI * 2
-    MOV WG_WORD_OFF[DI], DX
+WG_SW_WRAP:
+    DEC CL
+    JZ WG_SW_FAIL
+    MOV WORD PTR WG_SEEK_POS, 0
+    JMP WG_SW_TRY_SEEK
 
-    INC WORD PTR WG_WORD_CNT
-    JMP WG_PW_SKIP_WS
+WG_SW_FAIL:
+    XOR AX, AX
 
-WG_PW_DONE:
-    POP DI
+WG_SW_RET:
     POP SI
     POP DX
     POP CX
     POP BX
-    POP AX
     RET
-WG_PARSE_WORDS ENDP
+WG_SAMPLE_WORD ENDP
 
 ; ----------------------------------------------------------------------------
 ; WG_SEED_RNG - Mix DOS time + BIOS clock ticks + run salt into WG_RNG_SEED
@@ -517,50 +594,8 @@ WG_NR_SAVE:
 WG_NEXT_RAND ENDP
 
 ; ----------------------------------------------------------------------------
-; WG_RAND_INDEX - Pick random word index in [0 .. WG_WORD_CNT - 1]
-; OUT: AX = random index (avoids repeating WG_LAST_IDX when WG_WORD_CNT > 1)
-; NOTE: Preserves all registers except AX.
-; ----------------------------------------------------------------------------
-WG_RAND_INDEX PROC
-    PUSH BX
-    PUSH DX
-
-    MOV BX, WG_WORD_CNT
-    TEST BX, BX
-    JZ WG_RI_ZERO
-
-    CALL WG_NEXT_RAND
-    XOR DX, DX                  ; Clear DX before 16-bit unsigned DIV
-    DIV BX                      ; DX = AX mod WG_WORD_CNT (0 .. BX-1)
-    MOV AX, DX
-
-    ; Avoid picking the exact same word twice in a row when > 1 word exists
-    CMP BX, 1
-    JBE WG_RI_STORE
-    CMP AX, WG_LAST_IDX
-    JNE WG_RI_STORE
-
-    INC AX
-    CMP AX, BX
-    JB WG_RI_STORE
-    XOR AX, AX
-
-WG_RI_STORE:
-    MOV WG_LAST_IDX, AX
-    JMP WG_RI_RET
-
-WG_RI_ZERO:
-    XOR AX, AX
-
-WG_RI_RET:
-    POP DX
-    POP BX
-    RET
-WG_RAND_INDEX ENDP
-
-; ----------------------------------------------------------------------------
-; WG_BUILD_TARGET - Concatenate WG_WORD_GOAL random words into TARGET_TEXT
-; IN:  WG_WORD_GOAL, WG_WORD_CNT, WG_WORD_OFF[], WG_WORD_LEN[], WG_FILE_BUF
+; WG_BUILD_TARGET - Sample WG_WORD_GOAL random words directly into TARGET_TEXT
+; IN:  WG_FILE_HDL, WG_FILE_SIZE, WG_WORD_GOAL
 ; OUT: TARGET_TEXT, TARGET_LEN, WG_GEN_COUNT
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
@@ -579,7 +614,7 @@ WG_BUILD_TARGET PROC
 
     MOV WORD PTR TARGET_LEN, 0
     MOV WORD PTR WG_GEN_COUNT, 0
-    MOV WORD PTR WG_LAST_IDX, 0FFFFH
+    MOV WORD PTR WG_LAST_OFF, 0FFFFH
 
     XOR DI, DI                  ; DI = current write offset in TARGET_TEXT
     MOV DX, WG_WORD_GOAL        ; DX = remaining words to append
@@ -587,18 +622,24 @@ WG_BUILD_TARGET PROC
     JZ WG_BT_DONE
 
 WG_BT_LOOP:
-    ; Pick random word index -> AX
-    CALL WG_RAND_INDEX
-    MOV BX, AX
+    ; Sample a random word; retry up to 2 times if it matches WG_LAST_OFF
+    MOV BL, 3
+WG_BT_PICK:
+    CALL WG_SAMPLE_WORD
+    TEST AX, AX
+    JZ WG_BT_DONE               ; File has no valid words
+    MOV CX, WG_CUR_OFF
+    CMP CX, WG_LAST_OFF
+    JNE WG_BT_PICK_OK
+    DEC BL
+    JNZ WG_BT_PICK
 
-    ; Load word length into CX (zero-extended)
-    XOR CH, CH
-    MOV CL, WG_WORD_LEN[BX]
-    TEST CX, CX
-    JZ WG_BT_NEXT               ; Safety guard against 0-length entry
+WG_BT_PICK_OK:
+    MOV CX, WG_CUR_OFF
+    MOV WG_LAST_OFF, CX
 
-    ; Calculate needed bytes: CX (+ 1 space if DI > 0)
-    MOV AX, CX
+    ; AX = WG_PICK_LEN (1..24); calculate needed bytes (+ 1 space if DI > 0)
+    MOV CX, AX
     TEST DI, DI
     JZ WG_BT_CHK_FIT
     INC AX                      ; Account for separating space
@@ -616,12 +657,11 @@ WG_BT_CHK_FIT:
     INC DI
 
 WG_BT_COPY_WORD:
-    ; Source pointer = OFFSET WG_FILE_BUF + WG_WORD_OFF[BX * 2]
-    SHL BX, 1
-    LEA SI, WG_FILE_BUF
-    ADD SI, WG_WORD_OFF[BX]
+    ; Source = OFFSET WG_CHUNK_BUF + WG_PICK_OFF
+    LEA SI, WG_CHUNK_BUF
+    ADD SI, WG_PICK_OFF
 
-    ; Destination pointer = OFFSET TARGET_TEXT + DI
+    ; Destination = OFFSET TARGET_TEXT + DI
     PUSH DI
     MOV AX, DI
     LEA DI, TARGET_TEXT
@@ -629,21 +669,14 @@ WG_BT_COPY_WORD:
     REP MOVSB
     POP DI
 
-    ; Advance DI by word length (re-read length via BX/2)
-    SHR BX, 1
-    XOR AX, AX
-    MOV AL, WG_WORD_LEN[BX]
-    ADD DI, AX
-
+    ADD DI, WG_PICK_LEN
     INC WORD PTR WG_GEN_COUNT
 
-WG_BT_NEXT:
     DEC DX
     JNZ WG_BT_LOOP
 
 WG_BT_DONE:
     MOV TARGET_LEN, DI
-    ; Null-terminate TARGET_TEXT[DI] (TARGET_TEXT has 256 bytes, DI <= 255)
     MOV BYTE PTR TARGET_TEXT[DI], 0
 
     POP ES
@@ -657,7 +690,7 @@ WG_BT_DONE:
 WG_BUILD_TARGET ENDP
 
 ; ----------------------------------------------------------------------------
-; WG_PRINT_SUMMARY - Display loaded/generated counts & selected test mode
+; WG_PRINT_SUMMARY - Display generated word/char counts & selected test mode
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
 WG_PRINT_SUMMARY PROC
@@ -668,24 +701,17 @@ WG_PRINT_SUMMARY PROC
     MOV AH, 09H
     INT 21H
 
-    MOV AX, WG_WORD_CNT
+    MOV AX, WG_GEN_COUNT
     CALL WG_PRINT_UINT
 
     LEA DX, WG_MSG_READY_2
     MOV AH, 09H
     INT 21H
 
-    MOV AX, WG_GEN_COUNT
-    CALL WG_PRINT_UINT
-
-    LEA DX, WG_MSG_READY_3
-    MOV AH, 09H
-    INT 21H
-
     MOV AX, TARGET_LEN
     CALL WG_PRINT_UINT
 
-    LEA DX, WG_MSG_READY_4
+    LEA DX, WG_MSG_READY_3
     MOV AH, 09H
     INT 21H
 
