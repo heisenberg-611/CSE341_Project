@@ -89,14 +89,6 @@ ELAPSED_SEC  DW 0            ; Completion time in seconds
 LAST_WPM     DW 0            ; Calculated Words Per Minute
 LAST_ACC     DW 0            ; Calculated Accuracy (0-100)
 
-; --- Stub Placeholder Messages (replace as features are implemented) ---
-STUB_WORD_GEN DB 0DH, 0AH, '[TODO] Feature 1: Random Word Generation & Mode Selection', 0DH, 0AH, '$'
-STUB_QUOTES   DB 0DH, 0AH, '[TODO] Feature 2: Quote-Based Typing Challenge', 0DH, 0AH, '$'
-STUB_TYPING   DB 0DH, 0AH, '[TODO] Feature 3: Real-Time Typing & Error Detection', 0DH, 0AH, '$'
-STUB_METRICS  DB 0DH, 0AH, '[TODO] Feature 4: Typing Performance Measurement & Analysis', 0DH, 0AH, '$'
-STUB_HISTORY  DB 0DH, 0AH, '[TODO] Feature 5: Personal Best, History & Progress Graph', 0DH, 0AH, '$'
-STUB_LEADER   DB 0DH, 0AH, '[TODO] Feature 6: Leaderboard & User Ranking System', 0DH, 0AH, '$'
-
 ; --- Detailed Session Breakdown (Member 2 - Features 3 & 4) ---
 WRONG_CNT    DW 0            ; Incorrect (substituted) characters in final text
 MISS_CNT     DW 0            ; Missing (untyped target) characters
@@ -131,7 +123,7 @@ TP_START_HR     DB 0
 TP_START_MIN    DB 0
 TP_START_SEC    DB 0
 TP_START_CS     DB 0
-TP_LAST_SEC     DB 0FFH      ; Last displayed second (prevents redundant redraw)
+TP_LAST_SEC     DB 0FFH      ; Last clock second checked by TP_TIME_UP (timed mode)
 TP_ABORTED      DB 0         ; 1 if user pressed Esc to cancel
 TP_FB_LEN       DW 0         ; Length of text currently shown on feedback row
 TP_FB_STATE     DB 0         ; Cached feedback state (0=dynamic, 1=OK, 2=Extra, 3=BkSp, 4=Full, 5=End)
@@ -179,6 +171,11 @@ TP_DIRTY_FROM   DW 0         ; Lowest char index modified since last screen refr
 TP_MSG_HDR_SIM  DB 'SIGMA - TYPING SESSION$'
 TP_MSG_HELP_SIM DB '[BkSp] Correct  [Enter] Finish  [Esc] Cancel  (Real-time input)$'
 TP_MSG_INFO_SIM DB 'Timer starts on first keystroke. Stats are shown after you press [Enter].$'
+
+; --- Timed Mode (WG_TIME_LIMIT > 0): typing stops automatically at the limit ---
+TP_MSG_LIMIT_1  DB 'Timed test: typing stops automatically after $'
+TP_MSG_LIMIT_2  DB ' seconds.$'
+TP_MSG_TIMEUP   DB 'Time is up! Press [Enter] to view performance analysis...$'
 
 ; --- Feature 4 (metrics.inc) Constants, State & Strings ---
 MT_ATTR_HEADER  EQU 1FH      ; White on Blue

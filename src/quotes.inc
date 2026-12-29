@@ -20,7 +20,7 @@
 ; ----------------------------------------------------------------------------
 ; LOAD_RANDOM_QUOTE - Load a random quote from C:\QUOTES.TXT into TARGET_TEXT
 ; IN:  None (reads C:\QUOTES.TXT via FILE_QUOTES)
-; OUT: TARGET_TEXT, TARGET_LEN (0 if cancelled or file error)
+; OUT: TARGET_TEXT, TARGET_LEN (0 if cancelled or file error), WG_TIME_LIMIT = 0
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
 LOAD_RANDOM_QUOTE PROC
@@ -34,6 +34,9 @@ LOAD_RANDOM_QUOTE PROC
     ; Reset target state
     MOV WORD PTR TARGET_LEN, 0
     MOV BYTE PTR TARGET_TEXT, 0
+
+    ; Quotes are untimed: clear any limit left over from a timed word test
+    MOV WORD PTR WG_TIME_LIMIT, 0
 
     LEA DX, QT_MSG_HDR
     MOV AH, 09H

@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-29 15:42 — Member 1 (`m1/time-limit`)
+- **Module(s):** `src/typing.inc`, `src/quotes.inc`, `src/shared_data.inc`
+- **Summary:** Time Limit mode is now enforced. Previously `WG_TIME_LIMIT` only chose the word count and typing never stopped. `RUN_TYPING_SESSION` now ends by itself 15 / 30 / 60 seconds after the first keystroke (`TP_NEXT_KEY`, `TP_TIME_UP`), shows the limit on screen (`TP_DRAW_LIMIT`), and waits for `[Enter]` after `Time is up!`. Target text not reached in time is not counted as missing. Untimed tests still use the blocking `INT 16h/00h`; timed tests poll `INT 16h/01h` only after the timer starts. `LOAD_RANDOM_QUOTE` clears `WG_TIME_LIMIT` so quotes stay untimed.
+- **Shared Interface Changes:** `src/shared_data.inc`: added `TP_MSG_LIMIT_1`, `TP_MSG_LIMIT_2`, `TP_MSG_TIMEUP`; removed the unused `STUB_*` strings. `typing.inc` now reads `WG_TIME_LIMIT`, and `TARGET_LEN` is reduced to `TYPED_LEN` when time runs out. No changes to `src/main.asm`. Note for Member 2: this edits `src/typing.inc`.
+- **Tested in emu8086:** Yes
+
 ### 2026-12-28 18:42 — Member 1 (`m1/feature-2-quotes`)
 - **Module(s):** `data/USERS.TXT`, `data/HISTORY.TXT`, `data/LEADER.TXT`
 - **Summary:** Added sample user account (`Dhrubo`) and initial session record (`6 WPM, 98% accuracy`) generated from emu8086 testing to `data/USERS.TXT`, `data/HISTORY.TXT`, and `data/LEADER.TXT`.
