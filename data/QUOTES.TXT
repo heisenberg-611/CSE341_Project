@@ -1,25 +1,25 @@
-The quick brown fox jumps over the lazy dog.
-Practice makes progress when you focus on accuracy first.
-Assembly language brings you closer to how the processor thinks.
-Consistency beats speed when learning any new skill.
-Clean code and clear logic make debugging much easier.
-Simplicity is the soul of efficiency in every great program.
-Small daily improvements lead to remarkable results over time.
-First solve the problem, then write the code to express it.
-Precision in thought produces clarity in every line you type.
-A good programmer looks both ways before crossing a one-way street.
-Measure twice and cut once applies to software as much as carpentry.
-Great engineering turns complex ideas into simple, reliable tools.
-Every expert was once a beginner who refused to stop practicing.
-Speed follows naturally once your fingers learn the right rhythm.
-Understanding the hardware makes you a sharper systems programmer.
-Clear naming saves more time than any clever shortcut ever could.
-Patience and persistence turn hard bugs into valuable lessons.
-Good tools fade into the background and let you focus on the craft.
-Discipline is choosing between what you want now and what you want most.
-Reading code carefully is half the battle of writing better code.
-Focus on steady rhythm rather than rushing through every sentence.
-Well-structured programs are easier to test, share, and maintain.
-Every keystroke is a tiny habit; train the ones worth keeping.
-The best way to predict the future is to build it step by step.
-Curiosity and careful testing are the foundation of great software.
+It worked on my machine is not a valid defense in CSE341 viva.
+No cap, my 8086 code is literally running on pure aura and prayers.
+One missing semicolon and suddenly the whole CPU is cooked.
+Stay locked in, because one wrong jump sends you to Ohio.
+Bro really thought he could code assembly without PUSH and POP.
+Delulu is the solulu until emu8086 hits Pass 6 and crashes.
+Lowkey just vibing while the stack pointer silently overflows.
+My typing speed is mid, but my accuracy is absolute cinema.
+Let him cook, he is about to divide by zero and trigger INT 0.
+Touching grass is temporary, debugging 16-bit registers is forever.
+When the assembler says zero errors, that is peak sigma energy.
+Chat, is it cooked if I forgot to set DS to @DATA again?
+Not me forgetting CLD before REP MOVSB on demo day.
+This code is bussin, no cap, not a single duplicate label in sight.
+Sidequest unlocked: copy WORDS.TXT into vdrive C before the viva.
+Main character energy is typing a whole quote with zero typos.
+POV: you fixed one jump and now four other labels are out of range.
+My keyboard buffer is 16 bytes, please respect my personal space.
+Keep it demure, keep it mindful, keep your stack balanced on RET.
+Skill issue? No, emu8086 is just nerfing my real typing speed.
+Gigachad programmers always check Carry Flag after every INT 21h.
+Bro really tried to MOV DS, 0B800h directly like it is Python.
+Hold my coffee, I am about to speedrun this quote with 100 accuracy.
+Real ones know 3Ch wipes your file, so always open with 3Dh first.
+We are so back, the leaderboard finally put my name at rank one.

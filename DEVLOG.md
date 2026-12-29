@@ -17,6 +17,12 @@ Add new entries at the **top** under `## Entries` so the latest updates are alwa
 
 ## Entries
 
+### 2026-12-29 18:05 — Member 1 (`main`, uncommitted)
+- **Module(s):** `data/WORDS.TXT`, `data/QUOTES.TXT`
+- **Summary:** Updated `data/WORDS.TXT` with 120 unique, demo-safe Gen-Z and internet meme words and `data/QUOTES.TXT` with 25 fun Gen-Z / CSE341 assembly meme quotes (pure printable ASCII, CRLF) for the Word Typing Test and Quote Challenge.
+- **Shared Interface Changes:** None.
+- **Tested in emu8086:** Pending
+
 ### 2026-12-29 15:42 — Member 1 (`m1/time-limit`)
 - **Module(s):** `src/typing.inc`, `src/quotes.inc`, `src/shared_data.inc`
 - **Summary:** Time Limit mode is now enforced. Previously `WG_TIME_LIMIT` only chose the word count and typing never stopped. `RUN_TYPING_SESSION` now ends by itself 15 / 30 / 60 seconds after the first keystroke (`TP_NEXT_KEY`, `TP_TIME_UP`), shows the limit on screen (`TP_DRAW_LIMIT`), and waits for `[Enter]` after `Time is up!`. Target text not reached in time is not counted as missing. Untimed tests still use the blocking `INT 16h/00h`; timed tests poll `INT 16h/01h` only after the timer starts. `LOAD_RANDOM_QUOTE` clears `WG_TIME_LIMIT` so quotes stay untimed.
