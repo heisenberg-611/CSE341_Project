@@ -26,17 +26,24 @@
 ;        [Esc]), and src/metrics.inc (ANALYZE_PERFORMANCE) renders the full
 ;        statistics report immediately afterward.
 ;
+;   4. Timed Mode (WG_TIME_LIMIT > 0, set by src/word_gen.inc):
+;      - The session ends by itself WG_TIME_LIMIT seconds after the first
+;        keystroke. Target text not reached in time is not counted as missing.
+;
 ; Rendering (100% Native BIOS INT 10h - fast & reliable in emu8086):
-;   - Uses INT 10h AH=02h / AH=09h / AH=13h (AL=00h) and blocking INT 16h/00h.
+;   - Uses INT 10h AH=02h / AH=09h / AH=13h (AL=00h) and blocking INT 16h/00h
+;     (timed mode polls INT 16h/01h once the timer is running).
 ;   - All data/constants live in src/shared_data.inc (no .DATA/.CODE switches).
 ;   - All internal labels and helper PROCs use the TP_ prefix.
 ; ============================================================================
 
 ; ----------------------------------------------------------------------------
 ; RUN_TYPING_SESSION - Interactive typing session (real-time; configurable step)
-; IN:  TARGET_TEXT, TARGET_LEN (if 0, offers built-in sample sentence)
+; IN:  TARGET_TEXT, TARGET_LEN (if 0, offers built-in sample sentence),
+;      WG_TIME_LIMIT (seconds; 0 = untimed)
 ; OUT: TYPED_TEXT, TYPED_LEN, CORRECT_CNT, WRONG_CNT, MISS_CNT, EXTRA_CNT,
 ;      ERROR_CNT, ELAPSED_SEC, ELAPSED_CS, TP_ABORTED
+;      TARGET_LEN is cut to TYPED_LEN if time ran out before the end
 ; NOTE: Preserves all registers.
 ; ----------------------------------------------------------------------------
 RUN_TYPING_SESSION PROC
@@ -59,6 +66,7 @@ RUN_TYPING_SESSION PROC
     MOV WORD PTR MISTAKE_CNT, 0
     MOV WORD PTR FIXED_CNT, 0
     MOV BYTE PTR TP_STARTED, 0
+    MOV BYTE PTR TP_LAST_SEC, 0FFH
     MOV BYTE PTR TP_ABORTED, 0
     MOV BYTE PTR TP_REFRESH_CNT, 0
     MOV WORD PTR TP_DISP_LEN, 0
@@ -115,9 +123,11 @@ TP_TGT_OK:
 
 ; --- Main Typing Loop (flushes every TP_REFRESH_STEP; 1 = real-time) ---
 TP_MAIN_LOOP:
-    ; Blocking wait for the next keystroke (avoids busy-loop CPU waste)
-    MOV AH, 00H
-    INT 16H
+    ; Wait for the next keystroke, or for the time limit in timed mode
+    CALL TP_NEXT_KEY            ; OUT: AL = key, or CF = 1 if time is up
+    JNC TP_GOT_KEY
+    JMP TP_HANDLE_TIMEUP
+TP_GOT_KEY:
 
     ; Ignore extended/special keys (arrows, function keys, etc.)
     CMP AL, 00H
@@ -270,6 +280,47 @@ TP_ENTER_NO_TIME:
     INT 16H
     JMP TP_EXIT
 
+; --- Time-Up Handler (Timed Mode: limit reached before Enter) ---
+TP_HANDLE_TIMEUP:
+    ; Report exactly the limit, not the small polling overshoot
+    MOV AX, WG_TIME_LIMIT
+    MOV ELAPSED_SEC, AX
+    MOV WORD PTR ELAPSED_CS, 0
+
+    CALL TP_FLUSH_INPUT
+
+    ; Text the user had no time to reach is not a mistake: score only the
+    ; part of the target that was attempted (if anything was typed).
+    MOV AX, TYPED_LEN
+    TEST AX, AX
+    JZ TP_TU_COUNT
+    CMP AX, TARGET_LEN
+    JAE TP_TU_COUNT
+    MOV TARGET_LEN, AX
+TP_TU_COUNT:
+    CALL TP_RECOUNT_ALL
+
+    MOV DH, 18
+    MOV AH, TP_ATTR_NORMAL
+    CALL TP_CLEAR_ROW
+    MOV DH, 18
+    MOV DL, TP_MARGIN_COL
+    MOV BL, TP_ATTR_WARN
+    LEA SI, TP_MSG_TIMEUP
+    CALL TP_DRAW_STR_AT
+    MOV DH, 18
+    MOV DL, 59
+    CALL TP_SET_CURSOR
+
+    ; Require Enter: the user is probably still typing, so other keys
+    ; (including any already buffered) must not dismiss this message.
+TP_TU_WAIT:
+    MOV AH, 00H
+    INT 16H
+    CMP AL, 0DH
+    JNE TP_TU_WAIT
+    JMP TP_EXIT
+
 ; --- Esc Handler (Cancel Session) ---
 TP_HANDLE_ESC:
     ; Flush any remaining buffered characters for visual consistency
@@ -313,6 +364,119 @@ TP_EXIT:
     POP AX
     RET
 RUN_TYPING_SESSION ENDP
+
+; ----------------------------------------------------------------------------
+; TP_NEXT_KEY - Wait for a keystroke or for the time limit to run out
+; IN:  WG_TIME_LIMIT (0 = untimed), TP_STARTED
+; OUT: CF = 0: AL = ASCII, AH = scan code; CF = 1: time is up (AX undefined)
+; NOTE: Blocks on INT 16h/00h unless a timed test is running, because polling
+;       is slow in emu8086. Preserves all registers except AX.
+; ----------------------------------------------------------------------------
+TP_NEXT_KEY PROC
+    CMP WORD PTR WG_TIME_LIMIT, 0
+    JE TP_NK_READ
+    CMP BYTE PTR TP_STARTED, 1  ; The limit counts from the first keystroke
+    JNE TP_NK_READ
+
+TP_NK_POLL:
+    CALL TP_TIME_UP             ; Checked before every key, so nonstop typing
+    JC TP_NK_DONE               ; cannot run past the limit
+    MOV AH, 01H
+    INT 16H                     ; ZF = 1 if no key is waiting
+    JZ TP_NK_POLL
+
+TP_NK_READ:
+    MOV AH, 00H
+    INT 16H
+    CLC
+TP_NK_DONE:
+    RET
+TP_NEXT_KEY ENDP
+
+; ----------------------------------------------------------------------------
+; TP_TIME_UP - Check whether WG_TIME_LIMIT seconds have passed since the start
+; IN:  WG_TIME_LIMIT (> 0), TP_START_*, ELAPSED_SEC (from the previous check)
+; OUT: CF = 1 if the limit is reached, CF = 0 otherwise; updates ELAPSED_*
+; NOTE: Does the full calculation only when the clock second changes, or on
+;       every call during the last second. Preserves all registers.
+; ----------------------------------------------------------------------------
+TP_TIME_UP PROC
+    PUSH AX
+    PUSH CX
+    PUSH DX
+
+    MOV AH, 2CH
+    INT 21H                     ; DH = current second
+    MOV AX, ELAPSED_SEC
+    INC AX
+    CMP AX, WG_TIME_LIMIT
+    JAE TP_TM_CALC              ; Last second -> check precisely
+    CMP DH, TP_LAST_SEC
+    JE TP_TM_NO                 ; Same second as last check -> nothing new
+
+TP_TM_CALC:
+    MOV TP_LAST_SEC, DH
+    CALL TP_CALC_ELAPSED
+    MOV AX, ELAPSED_SEC
+    CMP AX, WG_TIME_LIMIT
+    JAE TP_TM_YES
+TP_TM_NO:
+    CLC
+    JMP TP_TM_DONE
+TP_TM_YES:
+    STC
+TP_TM_DONE:
+    POP DX                      ; POP does not change CF
+    POP CX
+    POP AX
+    RET
+TP_TIME_UP ENDP
+
+; ----------------------------------------------------------------------------
+; TP_DRAW_LIMIT - Show the time limit under the hint line (timed mode only)
+; NOTE: Preserves all registers.
+; ----------------------------------------------------------------------------
+TP_DRAW_LIMIT PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+    PUSH SI
+
+    CMP WORD PTR WG_TIME_LIMIT, 0
+    JE TP_DL_DONE
+
+    MOV DH, TP_FEEDBACK_ROW
+    MOV DL, TP_MARGIN_COL
+    MOV BL, TP_ATTR_WARN
+    LEA SI, TP_MSG_LIMIT_1
+    CALL TP_DRAW_STR_AT
+
+    MOV AX, WG_TIME_LIMIT       ; Always two digits (15 / 30 / 60)
+    MOV CL, 10
+    DIV CL                      ; AL = tens, AH = ones
+    MOV CH, AH
+    MOV DL, 47                  ; Column right after TP_MSG_LIMIT_1
+    ADD AL, '0'
+    MOV AH, TP_ATTR_WARN
+    CALL TP_PUT_CELL
+    INC DL
+    MOV AL, CH
+    ADD AL, '0'
+    MOV AH, TP_ATTR_WARN
+    CALL TP_PUT_CELL
+    INC DL
+    LEA SI, TP_MSG_LIMIT_2
+    CALL TP_DRAW_STR_AT
+
+TP_DL_DONE:
+    POP SI
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+TP_DRAW_LIMIT ENDP
 
 ; ----------------------------------------------------------------------------
 ; TP_FLUSH_INPUT - Draw all buffered input changes in one batched screen update
@@ -543,6 +707,7 @@ TP_DS_NO_TGT:
     MOV BL, TP_ATTR_NORMAL
     LEA SI, TP_MSG_INFO_SIM
     CALL TP_DRAW_STR_AT
+    CALL TP_DRAW_LIMIT
 
     POP SI
     POP DX
